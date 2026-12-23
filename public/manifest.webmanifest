@@ -1,7 +1,7 @@
 {
-  "name": "Galna Rallyt",
-  "short_name": "Galna Rallyt",
-  "description": "Galna Rallyt: ett vansinnigt rallyspel där ingen runda blir den andra lik. Kör, samla galna prylar och krossa bossarna.",
+  "name": "Rally SS",
+  "short_name": "Rally SS",
+  "description": "Kör specialsträckor och uppgradera din rallybil.",
   "lang": "sv",
   "start_url": "./",
   "scope": "./",

@@ -1,0 +1,378 @@
+import * as T from 'three';
+import { coupe } from './car';
+import { random, surfaces, width, type Stage, type Car } from './model';
+
+function pine(snow: boolean) {
+  const cvs = document.createElement('canvas');
+  cvs.width = 384;
+  cvs.height = 768;
+  const ctx = cvs.getContext('2d')!,
+    rng = random('spruce');
+  ctx.fillStyle = '#372f27';
+  ctx.fillRect(187, 30, 10, 738);
+  for (let i = 666; i > 4; i -= 3) {
+    const side = rng() < 0.5 ? -1 : 1,
+      span = (0.4 + rng() * 0.6) * i * 0.265;
+    const angle = rng() * 0.53 - 0.08;
+    for (let j = 0; j < span; j += 1.2) {
+      const x = 192 + side * j,
+        y = i + j * angle,
+        light = rng() * 23 + (side < 0 ? 6 : 0);
+      ctx.strokeStyle = snow && rng() < 0.22 ? '#ccd5de' : 'hsl(92 23% ' + (9 + light) + '%)';
+      ctx.lineWidth = 2 + rng() * 4;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + side * (rng() * 18), y + (rng() - 0.28) * Math.min(50, i * 0.5));
+      ctx.stroke();
+    }
+  }
+  const tex = new T.CanvasTexture(cvs);
+  tex.colorSpace = T.SRGBColorSpace;
+  return tex;
+}
+export function world() {
+  const scene = new T.Scene(),
+    camera = new T.PerspectiveCamera(61, 1, 0.08, 320);
+  const renderer = new T.WebGLRenderer({ antialias: true });
+  const gl = renderer.getContext(),
+    info = gl.getExtension('WEBGL_debug_renderer_info');
+  const software = info && /swiftshader|llvmpipe/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
+  renderer.setPixelRatio(software ? 0.65 : Math.min(devicePixelRatio, 1.5));
+  renderer.shadowMap.enabled = !software;
+  renderer.shadowMap.type = T.PCFShadowMap;
+  document.body.prepend(renderer.domElement);
+  const sun = new T.DirectionalLight(0xffefd7, 2.13);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 0.5, far: 130 });
+  sun.shadow.normalBias = 0.027;
+  sun.shadow.bias = -0.00015;
+  scene.add(sun, sun.target, new T.HemisphereLight(0xe4efff, 0x94897d, 1.76));
+  const { car, wheels, lamp } = coupe();
+  scene.add(car);
+  // Soft wheel spray in world space. Older particles stay behind as the car turns.
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext('2d')!,
+    gradient = ctx.createRadialGradient(32, 32, 1, 32, 32, 32);
+  gradient.addColorStop(0, 'white');
+  gradient.addColorStop(1, 'transparent');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 64, 64);
+  const soft = new T.CanvasTexture(canvas);
+  const shadow = new T.Mesh(
+    new T.PlaneGeometry(3.35, 6.6),
+    new T.MeshBasicMaterial({ map: soft, color: 0x000000, transparent: true, opacity: 0.88, depthWrite: false }),
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.065;
+  car.add(shadow);
+  const dust = Array.from({ length: 36 }, () => {
+    const sprite = new T.Sprite(new T.SpriteMaterial({ map: soft, transparent: true, depthWrite: false }));
+    sprite.visible = false;
+    scene.add(sprite);
+    return { sprite, born: -10, base: 0 };
+  });
+  let surfaceId = 0,
+    lastDust = 0,
+    particle = 0;
+  function spray(c: Car) {
+    if (c.time < lastDust) {
+      lastDust = 0;
+      for (const puff of dust) puff.born = -10;
+    }
+    const slip = Math.min(1, Math.abs(c.side) / 4);
+    if (c.speed > 4 && c.time - lastDust > 0.035 && (surfaceId !== 3 || Math.abs(c.d) > width)) {
+      lastDust = c.time;
+      for (const sign of [-1, 1]) {
+        const puff = dust[particle++ % dust.length]!;
+        puff.born = c.time;
+        puff.sprite.position
+          .set(sign * 0.94, 0.22, 1.87)
+          .applyQuaternion(car.quaternion)
+          .add(car.position);
+        puff.base = puff.sprite.position.y;
+      }
+    }
+    for (const { sprite, born, base } of dust) {
+      const age = c.time - born;
+      sprite.visible = age >= 0 && age < 0.62;
+      if (!sprite.visible) continue;
+      sprite.scale.setScalar(0.32 + age * 2.35);
+      sprite.material.opacity = (0.28 + slip * 0.45) * (1 - age / 0.62);
+      sprite.position.y = base + age * 0.64;
+    }
+  }
+  let dirty = true;
+  const loader = new T.TextureLoader(),
+    cache = new Map<string, T.Texture>();
+  function texture(name: string, sky = false) {
+    if (!cache.has(name)) {
+      const t = loader.load('./stage/' + name + '.jpg', () => {
+        dirty = true;
+      });
+      t.colorSpace = T.SRGBColorSpace;
+      if (sky) t.mapping = T.EquirectangularReflectionMapping;
+      else {
+        t.wrapS = t.wrapT = T.RepeatWrapping;
+        t.anisotropy = 8;
+      }
+      cache.set(name, t);
+    }
+    return cache.get(name)!;
+  }
+  const strips: { geometry: T.BufferGeometry; row: number }[] = [];
+  let terrain = new T.Group(),
+    road: Stage;
+  function build(stage: Stage, id: number) {
+    dirty = true;
+    strips.length = 0;
+    scene.remove(terrain);
+    terrain.traverse((obj) => {
+      if (obj instanceof T.Mesh) {
+        obj.geometry.dispose();
+        obj.material.dispose();
+        if (obj instanceof T.InstancedMesh) obj.dispose();
+      }
+    });
+    terrain = new T.Group();
+    scene.add(terrain);
+    road = stage;
+    surfaceId = id;
+    for (const puff of dust) {
+      puff.born = -10;
+      puff.sprite.material.color.set(id === 1 ? 0xf8fdff : id === 2 ? 0xefcc9b : 0xaf8966);
+    }
+    const rng = random(stage.seed + 'land'),
+      biome = surfaces[id]!,
+      snow = id === 1,
+      sand = id === 2;
+    scene.background = texture(biome.sky, true);
+    scene.environment = texture(biome.sky + '_env', true);
+    scene.environmentIntensity = 0.58;
+    scene.fog = new T.FogExp2(snow ? 0xd4e1ef : sand ? 0xe7d2b1 : 0xc2d1da, 0.0036);
+    const phase = rng() * 33;
+    function point(s: number, d: number) {
+      const p = stage.sample(s),
+        r = Math.abs(d),
+        edge = Math.max(0, r - width);
+      const height =
+        Math.min(1, edge / 4) * (0.24 * Math.sin(s * 0.37 + d) + 0.22 * Math.cos(d * 2 + s * 0.29)) +
+        Math.max(0, edge - 2) *
+          (0.19 +
+            0.15 * Math.sin(0.046 * s + phase + Math.sign(d) * 2) +
+            0.087 * Math.sin(d * 0.27 + s * 0.071) +
+            0.08 * Math.sin(s * 0.17));
+      // Shared irregular shoulder vertices keep the road and verge stitched.
+      if (r === width && id !== 3) d += 0.21 * Math.sin(s * 9.41 + d) + 0.16 * Math.sin(s * 0.76 - d);
+      const offset = Math.min(1, 8 / (r || 1));
+      return new T.Vector3(
+        p.x + d * (1 + offset * (Math.cos(p.a) - 1)),
+        p.y + height,
+        p.z + d * Math.sin(p.a) * offset,
+      );
+    }
+    const rEdge = (d: number) => (Math.abs(d) === width ? 0.64 : 1);
+    function strip(ds: number[], map: T.Texture | null, tint: number, scale: number, rise = 0) {
+      const pos: number[] = [],
+        uv: number[] = [],
+        idx: number[] = [],
+        colors: number[] = [];
+      const cols = ds.length;
+      for (let s = -40; s <= road.length + 80; s += 2) {
+        for (const [j, d] of ds.entries()) {
+          const v = point(s, d);
+          pos.push(v.x, v.y + rise, v.z);
+          uv.push(d / scale, s / scale);
+          const tracks = Math.abs(Math.abs(d) - 0.91) < 0.34;
+          const k =
+            (0.89 + 0.065 * Math.sin(s * 0.18 + d) + 0.035 * rng()) *
+            (tracks && rise === 0 && id !== 3 ? 0.78 : rEdge(d));
+          colors.push(k, k, k);
+          const n = pos.length / 3 - 1;
+          if (j && s > -40) idx.push(n - cols - 1, n - cols, n, n - cols - 1, n, n - 1);
+        }
+      }
+      const geo = new T.BufferGeometry();
+      geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+      geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      strips.push({ geometry: geo, row: 6 * (cols - 1) });
+      const mesh = new T.Mesh(
+        geo,
+        new T.MeshStandardMaterial({ map, color: tint, vertexColors: true, side: T.DoubleSide }),
+      );
+      mesh.receiveShadow = true;
+      terrain.add(mesh);
+    }
+    strip(
+      [-width, -3, -1.34, -1.16, -0.72, -0.53, 0.53, 0.72, 1.16, 1.34, 3, width],
+      texture(biome.road),
+      snow ? 0xc1cfdf : sand ? 0xeeb876 : 0xffffff,
+      5,
+    );
+    const ground = texture(biome.land);
+    for (const side of [-1, 1]) {
+      strip(
+        [width, 4, 5, 6, 8, 11, 15, 20, 28, 40, 58, 87, 130, 220, 380].map((n) => n * side).sort((a, b) => a - b),
+        ground,
+        sand ? 0xffdd9d : 0xffffff,
+        9,
+      );
+      if (id === 3) strip([2.94 * side - 0.06, 2.94 * side + 0.06], null, 0xf5ebcc, 1, 0.018);
+    }
+    const dummy = new T.Object3D();
+    function batch(geometry: T.BufferGeometry, material: T.Material, poses: T.Matrix4[]) {
+      if (!poses.length) return;
+      // Group roadside details spatially so distant sections can be culled.
+      if (poses.length > 240) {
+        for (let i = 0; i < poses.length; i += 240) batch(geometry, material, poses.slice(i, i + 240));
+        return;
+      }
+      const group = new T.InstancedMesh(geometry, material, poses.length);
+      poses.forEach((m, i) => group.setMatrixAt(i, m));
+      group.castShadow = poses.length < 220;
+      group.receiveShadow = true;
+      terrain.add(group);
+    }
+    function pose(p: T.Vector3, w: number, h: number, l: number, rot = 0) {
+      dummy.position.copy(p);
+      dummy.rotation.set(0, rot, 0);
+      dummy.scale.set(w, h, l);
+      dummy.updateMatrix();
+      return dummy.matrix.clone();
+    }
+    const gravel: T.Matrix4[] = [],
+      trees: T.Matrix4[] = [],
+      rocks: T.Matrix4[] = [],
+      posts: T.Matrix4[] = [],
+      reflectors: T.Matrix4[] = [];
+    for (let s = -16; s < road.length + 48; s += 2) {
+      for (const side of [-1, 1]) {
+        for (let j = 0; j < 10; j++) {
+          const r = 0.015 + rng() ** 3 * 0.13;
+          const q = point(s + rng() * 2, side * (width + (rng() - 0.3) * (id === 3 ? 0.48 : 2)));
+          gravel.push(pose(q, r * 1.6, r * 0.72, r, rng() * 6));
+        }
+        const p = point(s, side * (9 + rng() ** 2 * 53));
+        if (!sand && rng() > 0.22 + 0.26 * Math.sin(s * 0.034)) {
+          const h = 4 + rng() * 16;
+          p.y += h * 0.44;
+          const rot = rng() * Math.PI;
+          trees.push(pose(p, h * 0.42, h, 1, rot), pose(p, h * 0.42, h, 1, rot + Math.PI / 2));
+        } else {
+          const h = 0.28 + 2.6 * rng() ** 3;
+          rocks.push(pose(p, h * 1.3, h, h, rng() * 6));
+        }
+        if (s % 24 === 0) {
+          const q = point(s, side * 4.25);
+          q.y += 0.46;
+          posts.push(pose(q, 0.107, 0.95, 0.107));
+          q.y += 0.295;
+          reflectors.push(pose(q, 0.119, 0.16, 0.119));
+        }
+      }
+    }
+    batch(
+      new T.IcosahedronGeometry(1),
+      new T.MeshStandardMaterial({ color: snow ? 0xb7c1ce : sand ? 0xb99163 : 0x736956 }),
+      gravel,
+    );
+    if (trees.length)
+      batch(
+        new T.PlaneGeometry(),
+        new T.MeshBasicMaterial({ map: fir[snow ? 1 : 0], side: T.DoubleSide, alphaTest: 0.47 }),
+        trees,
+      );
+    batch(
+      new T.DodecahedronGeometry(1, 0),
+      new T.MeshStandardMaterial({
+        map: texture('rocky_terrain_02'),
+        color: snow ? 0xdfebff : sand ? 0xcf9d77 : 0x9a958c,
+      }),
+      rocks,
+    );
+    batch(new T.BoxGeometry(), new T.MeshStandardMaterial({ color: 0xf3f2e7 }), posts);
+    batch(new T.BoxGeometry(), new T.MeshBasicMaterial({ color: 0xee4511 }), reflectors);
+    const finish = point(road.length, 0),
+      angle = -road.sample(road.length).a;
+    batch(
+      new T.BoxGeometry(),
+      new T.MeshStandardMaterial({ color: 0x12171d }),
+      [-1, 1].map((s) => {
+        const p = point(road.length, 4 * s);
+        p.y += 2;
+        return pose(p, 0.25, 4, 0.25, angle);
+      }),
+    );
+    const checks: T.Matrix4[][] = [[], []];
+    for (let j = 0; j < 3; j++)
+      for (let i = 0; i < 24; i++) {
+        const p = point(road.length, (i - 11.5) / 3);
+        p.y = finish.y + 3.4 + j / 3;
+        checks[(i + j) % 2]!.push(pose(p, 0.334, 0.334, 0.2, angle));
+      }
+    checks.forEach((ms, i) =>
+      batch(new T.BoxGeometry(), new T.MeshBasicMaterial({ color: i ? 0xffffff : 0x111111 }), ms),
+    );
+  }
+  const fir = [pine(false), pine(true)] as const;
+  function resize() {
+    dirty = true;
+    renderer.setSize(innerWidth, innerHeight);
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+  }
+  resize();
+  addEventListener('resize', resize);
+  function draw(c: Car, showroom: boolean, hood: boolean, braking: boolean) {
+    for (const { geometry, row } of strips)
+      geometry.setDrawRange(Math.max(0, Math.floor(c.s / 2) - 10) * row, 144 * row);
+    dirty = false;
+    const p = road.sample(c.s),
+      a = p.a + c.heading;
+    car.position.set(p.x + c.d * Math.cos(p.a), p.y, p.z + c.d * Math.sin(p.a));
+    car.rotation.set(Math.atan(p.slope) + c.accel * 0.002, -a, c.yaw * c.speed * 0.004, 'YXZ');
+    spray(c);
+    lamp.emissiveIntensity = braking ? 3 : 0.27;
+    wheels.forEach((w, i) => w.rotation.set(-c.s / 0.34, i % 2 ? 0 : -c.steer, 0, 'YXZ'));
+    const angle = showroom ? a + 0.68 : p.a + c.heading * (hood ? 1 : 0.75);
+    const distance = showroom
+      ? innerWidth < 700
+        ? Math.max(6, 4.35 / camera.aspect)
+        : 5
+      : hood
+        ? -0.87
+        : Math.max(5.48, 2.95 / camera.aspect) + c.speed * 0.022;
+    const height = showroom ? 1.64 : hood ? 1.34 : 2.29;
+    camera.position
+      .copy(car.position)
+      .add(new T.Vector3(-Math.sin(angle) * distance, height - distance * p.slope, Math.cos(angle) * distance));
+    const look = showroom ? 0 : hood ? 20 : 9;
+    camera.lookAt(
+      car.position
+        .clone()
+        .add(
+          new T.Vector3(
+            Math.sin(angle) * look,
+            (showroom ? 0.78 : hood ? 1 : 1.04) + look * p.slope,
+            -Math.cos(angle) * look,
+          ),
+        ),
+    );
+    camera.setViewOffset(
+      innerWidth,
+      innerHeight,
+      showroom && innerWidth >= 700 ? -innerWidth * 0.18 : 0,
+      showroom && innerWidth < 700 ? innerHeight * 0.302 : 0,
+      innerWidth,
+      innerHeight,
+    );
+    sun.position.copy(car.position).add(new T.Vector3(-24, 38, -21));
+    sun.target.position.copy(car.position);
+    renderer.render(scene, camera);
+  }
+  return { build, draw, dirty: () => dirty };
+}
