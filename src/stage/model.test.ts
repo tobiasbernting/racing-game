@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { driver, garage, stage, step, dt, clamp, surfaces, recover, change } from './model';
+import { targets, driver, garage, stage, step, dt, clamp, surfaces, recover, change } from './model';
 
 const road = stage('TEST');
 const idle = { gas: 0, turn: 0, brake: 0, manual: false, hand: false };
@@ -62,3 +62,53 @@ test('gear selection, shift delay, engine upgrades and recovery', () => {
   expect(c.penalty).toBe(5);
   expect(c.speed).toBe(0);
 });
+test('a controlled slide charges a single burst on release and the tail comes back in', () => {
+  const c = driver(),
+    g = garage();
+  c.s = road.notes[0]!.at + 12;
+  c.speed = 25;
+  for (let i = 0; i < 51; i++) step(c, road, 0, g, { ...idle, turn: -1, hand: true, gas: 1 });
+  expect(c.slide).toBeLessThan(-0.3);
+  expect(c.charge).toBe(1);
+  expect(c.boost).toBe(0);
+  const normal = { ...c, charge: 0 };
+  for (let i = 0; i < 40; i++) {
+    step(c, road, 0, g, { ...idle, gas: 1 });
+    step(normal, road, 0, g, { ...idle, gas: 1 });
+  }
+  expect(c.speed).toBeGreaterThan(normal.speed);
+  expect(c.drifts).toBe(1);
+  expect(Math.abs(c.slide)).toBeLessThan(0.05);
+});
+test('running wide drops the charge and costs momentum without a forced reset', () => {
+  const c = driver();
+  Object.assign(c, { speed: 25, d: 5.24, travel: 0.5, charge: 1 });
+  step(c, road, 0, garage(), idle);
+  expect(c.charge).toBe(0);
+  expect(c.speed).toBeGreaterThan(10);
+  expect(c.speed).toBeLessThan(20);
+  expect(c.penalty).toBe(0);
+  expect(c.travel).toBeLessThan(0);
+  expect(c.drifts).toBe(0);
+});
+for (const [id, surface] of surfaces.entries()) {
+  test(surface.name + ' gold is reachable with stock parts and digital steering', () => {
+    const c = driver(),
+      g = garage(),
+      gold = targets(road, id)[0]!.time;
+    // Sample a keyboard-style decision every 125 ms. No fractional inputs.
+    let turn = 0,
+      brake = 0;
+    for (let i = 0; c.time < gold && c.s < road.length; i++) {
+      if (i % 15 === 0) {
+        const ahead = road.sample(c.s + c.speed * 0.36);
+        const error = ahead.a - road.sample(c.s).a - c.travel - 0.06 * c.d;
+        turn = Math.abs(error) > 0.064 ? Math.sign(error) : 0;
+        brake = c.speed > Math.sqrt(19 / Math.abs(road.sample(c.s + c.speed * 0.46).k)) ? 1 : 0;
+      }
+      step(c, road, id, g, { ...idle, turn, gas: 1 - brake, brake });
+    }
+    expect(c.s).toBe(road.length);
+    expect(c.time).toBeLessThan(gold);
+  });
+}

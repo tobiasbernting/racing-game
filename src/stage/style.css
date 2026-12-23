@@ -276,3 +276,64 @@ strong {
     font-size: 15px;
   }
 }
+.tip {
+  color: #ffd4b9;
+  margin-bottom: 0;
+}
+.tip + p {
+  margin-top: 5px;
+}
+#slide,
+#target {
+  background: #0b1117df;
+  padding: 7px 13px;
+  font-size: 15px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+#target {
+  top: calc(5% + 55px);
+  left: 3%;
+  color: #ffcd79;
+}
+#slide {
+  left: 50%;
+  bottom: 8%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  min-width: 180px;
+  text-align: center;
+}
+#slide:empty {
+  display: none;
+}
+#slide::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: -4px;
+  height: 4px;
+  width: var(--charge);
+  background: var(--accent);
+}
+@media (max-width: 699px), (pointer: coarse) {
+  #slide {
+    bottom: auto;
+    top: 26%;
+    min-width: 130px;
+  }
+  #target {
+    top: calc(5% + 40px);
+    font-size: 11px;
+    padding: 4px 6px;
+  }
+}
+@media (max-height: 520px) {
+  #slide {
+    top: 22%;
+    bottom: auto;
+  }
+  #target {
+    display: none;
+  }
+}

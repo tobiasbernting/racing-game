@@ -8,7 +8,9 @@ Använd Node 22.12+ eller 24 och pnpm 10.28. Kör `pnpm install --frozen-lockfil
 
 - Varje laddning utan bankod ger ett nytt slumpfrö. **Slumpa** skapar en ny sträcka på valt underlag. Välj ett annat underlag för att jämföra samma väg i olika förhållanden.
 - **Ladda** läser bankoden och lägger den i länken. Exempelvis ger `#2-TEST` en två kilometer lång snösträcka. Första siffran anger grus (1), snö (2), sand (3) eller asfalt (4). Resten styr svängar, höjdprofil och omgivning.
-- Noterna visar nästa sväng och avståndet till den. Ett är snävast och sex är snabbast. Bromsa före svängen för att lämna grepp åt styrningen.
+- Noterna visar nästa sväng och avståndet till den. Ett är snävast och sex är snabbast. Bromsa före snäva svängar för att kunna svänga mer.
+- Håll handbromsen medan du styr in i en kurva i minst 26 km/h. När **SLÄPP HB!** visas släpper du handbromsen och gasar. Då får du en kort fartboost och 50 kr vid målgång. Kör du ut på vägrenen försvinner laddningen.
+- Tiderna för guld, silver och brons beror på vägens längd, kurvor och underlag. Medaljerna ger 600, 350 respektive 150 kr.
 - Startkapitalet är 1 500 kr. Varje målgång ger 500 kr plus en bonus för medelhastighet. Motor, bromsar och fjädring har tre nivåer var. Däckbyte är gratis.
 
 | Funktion | Tangentbord | Handkontroll |
@@ -27,7 +29,7 @@ Pekknappar visas på pekskärmar. Använd mus eller pekskärm i menyerna.
 
 `src/main.ts` startar specialsträckorna. Den tidigare roguelite-versionens källkod och tester ligger kvar för referens utanför spelpaketet. [Äldre dokumentation](docs/legacy-rally.md).
 
-- `src/stage/model.ts` samplar vägen varje meter. En tvåhjulsmodell med 120 fysiksteg per sekund beräknar fram- och bakaxelns sidkrafter, lastförskjutning, rullmotstånd, lutning, luftmotstånd och drivkraft genom sex växlar. Parametrarna är uppskattningar. Bärgning sker automatiskt vid stor avåkning eller rotation. Dekor har inga individuella kollisionskroppar. Modellen saknar backväxel och skador.
+- `src/stage/model.ts` samplar vägen varje meter. Arkadstyrningen körs i 120 steg per sekund. Karossens riktning och rörelseriktningen kan skilja sig under en sladd. Bilen rätar upp sig när du släpper handbromsen. Vid en avåkning tappar du fart och styr tillbaka utan automatisk bärgning. Däck, underlag och uppgraderingar påverkar styrning, acceleration och bromssträcka. Dekor har inga individuella kollisionskroppar. Modellen saknar backväxel och skador.
 - `src/stage/world.ts` bygger vägbana, terräng, reflexstolpar, vegetation, stenar och mål. `src/stage/car.ts` bygger bilen. Three.js sköter rendering, material, miljöreflektioner och skuggor. Programvarurendering använder lägre upplösning utan skuggkarta.
 - Kör `pnpm typecheck`, `pnpm test` och `pnpm build`. För enbart specialsträckornas tester används `pnpm exec vitest run src/stage`. Testföraren kör samma bankod på fyra underlag.
 

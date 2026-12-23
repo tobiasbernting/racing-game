@@ -48,7 +48,7 @@ export function world() {
   sun.shadow.normalBias = 0.027;
   sun.shadow.bias = -0.00015;
   scene.add(sun, sun.target, new T.HemisphereLight(0xe4efff, 0x94897d, 1.76));
-  const { car, wheels, lamp } = coupe();
+  const { car, body, wheels, lamp } = coupe();
   scene.add(car);
   // Soft wheel spray in world space. Older particles stay behind as the car turns.
   const canvas = document.createElement('canvas');
@@ -82,7 +82,11 @@ export function world() {
       for (const puff of dust) puff.born = -10;
     }
     const slip = Math.min(1, Math.abs(c.side) / 4);
-    if (c.speed > 4 && c.time - lastDust > 0.035 && (surfaceId !== 3 || Math.abs(c.d) > width)) {
+    if (
+      c.speed > 4 &&
+      c.time - lastDust > 0.035 &&
+      (surfaceId !== 3 || Math.abs(c.slide) > 0.14 || Math.abs(c.d) > width)
+    ) {
       lastDust = c.time;
       for (const sign of [-1, 1]) {
         const puff = dust[particle++ % dust.length]!;
@@ -141,7 +145,7 @@ export function world() {
     surfaceId = id;
     for (const puff of dust) {
       puff.born = -10;
-      puff.sprite.material.color.set(id === 1 ? 0xf8fdff : id === 2 ? 0xefcc9b : 0xaf8966);
+      puff.sprite.material.color.set(id === 1 || id === 3 ? 0xf8fdff : id === 2 ? 0xefcc9b : 0xaf8966);
     }
     const rng = random(stage.seed + 'land'),
       biome = surfaces[id]!,
@@ -334,11 +338,16 @@ export function world() {
     const p = road.sample(c.s),
       a = p.a + c.heading;
     car.position.set(p.x + c.d * Math.cos(p.a), p.y, p.z + c.d * Math.sin(p.a));
-    car.rotation.set(Math.atan(p.slope) + c.accel * 0.002, -a, c.yaw * c.speed * 0.004, 'YXZ');
+    car.rotation.set(Math.atan(p.slope), -a, 0, 'YXZ');
+    // Suspend the shell independently so all four tyres stay planted.
+    body.rotation.set(c.accel * 0.0023, 0, T.MathUtils.clamp(c.yaw * c.speed * 0.0023, -0.068, 0.068));
+    body.position.y = Math.min(1, c.speed / 20) * (surfaceId === 3 ? 0.002 : 0.009) * Math.sin(c.s * 1.25);
+    camera.fov = showroom ? 57 : 59 + Math.min(8, c.speed * 0.18) + Math.min(1, c.boost * 3) * 4;
+
     spray(c);
     lamp.emissiveIntensity = braking ? 3 : 0.27;
-    wheels.forEach((w, i) => w.rotation.set(-c.s / 0.34, i % 2 ? 0 : -c.steer, 0, 'YXZ'));
-    const angle = showroom ? a + 0.68 : p.a + c.heading * (hood ? 1 : 0.75);
+    wheels.forEach((w, i) => w.rotation.set(-c.s / 0.34, i % 2 ? 0 : -c.steer + c.slide * 0.65, 0, 'YXZ'));
+    const angle = showroom ? a + 0.68 : p.a + (hood ? c.heading : c.travel * 0.81 + c.slide * 0.16);
     const distance = showroom
       ? innerWidth < 700
         ? Math.max(6, 4.35 / camera.aspect)
@@ -346,7 +355,7 @@ export function world() {
       : hood
         ? -0.87
         : Math.max(5.48, 2.95 / camera.aspect) + c.speed * 0.022;
-    const height = showroom ? 1.64 : hood ? 1.34 : 2.29;
+    const height = showroom ? 1.64 : hood ? 1.34 : 2.42;
     camera.position
       .copy(car.position)
       .add(new T.Vector3(-Math.sin(angle) * distance, height - distance * p.slope, Math.cos(angle) * distance));

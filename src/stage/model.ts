@@ -107,6 +107,12 @@ export const driver = () => ({
   heading: 0,
   speed: 0,
   side: 0,
+  travel: 0,
+  slide: 0,
+  charge: 0,
+  boost: 0,
+  drifts: 0,
+  scrape: 0,
   yaw: 0,
   steer: 0,
   rpm: 950,
@@ -118,60 +124,114 @@ export const driver = () => ({
 });
 export type Car = ReturnType<typeof driver>;
 export function recover(c: Car) {
-  Object.assign(c, driver(), { s: Math.max(0, c.s - 3), time: c.time + 5, penalty: c.penalty + 5 });
+  Object.assign(c, driver(), {
+    s: Math.max(0, c.s - 3),
+    time: c.time + 5,
+    drifts: c.drifts,
+    penalty: c.penalty + 5,
+  });
 }
 const ratios = [3.35, 2.24, 1.63, 1.29, 1.06, 0.88];
 export function change(c: Car, delta: number) {
   const gear = clamp(c.gear + delta, 1, 6);
   if (!c.shift && gear !== c.gear && c.speed * ratios[gear - 1]! * 124 < 7900) {
     c.gear = gear;
-    c.shift = 0.16;
+    c.shift = 0.095;
   }
 }
 export type Input = { gas: number; brake: number; turn: number; hand: boolean; manual: boolean };
 export const dt = 1 / 120;
-// Dynamic bicycle model. Body axes point forward and right. Road position is
-// arc length and signed normal offset, so a slide need not follow the bend.
+// Keep the direction of travel separate from the angle of the chassis. This lets
+// the tail swing out without forcing the player to catch a spin at every apex.
 export function step(c: Car, road: Stage, id: number, g: Setup, u: Input) {
   const p = road.sample(c.s),
     surface = surfaces[id]!,
     v = c.speed;
-  const off = clamp((Math.abs(c.d) - width + 0.85) / 1.7, 0, 1);
+  const off = clamp((Math.abs(c.d) - width + 0.5) / 1.65, 0, 1);
   const match = [1, 2, 1, 3][id] === g.tyres;
-  const mu = surface.mu * (match ? 1.13 : g.tyres === 0 ? 1 : 0.86) * (1 - off * (0.57 - 0.06 * g.suspension));
-  const target = (u.turn * 0.55) / (1 + 0.002 * v * v);
-  c.steer += clamp(target - c.steer, -1.62 * dt, 1.62 * dt);
+  const grip = surface.mu * (match ? 1.13 : g.tyres === 0 ? 1 : 0.86);
+  const traction = (0.72 + 0.33 * grip) * (1 - off * (0.32 - 0.055 * g.suspension));
+  const moving = clamp(v / 7, 0, 1);
+  const drift = u.hand && v > 7 && Math.abs(u.turn) > 0.12;
+  const approach = (value: number, target: number, rate: number) =>
+    value + (target - value) * (1 - Math.exp(-rate * dt));
+  const wheel = 0.55 / (1 + v / 10);
+  c.steer = approach(c.steer, u.turn * wheel, u.turn ? 10 : 17);
+  const input = clamp(c.steer / wheel, -1, 1);
+  // Speed-sensitive steering and a gradual return to straight ahead. No
+  // steering input follows a tangent, so bends still need to be driven.
+  const rate = Math.min(1.8, (1.54 / (1 + (v / 33) ** 2)) * traction);
+  const target = rate * input * moving * (drift ? 1.32 : 1);
+  c.yaw = approach(c.yaw, target, (u.turn ? 11 : 18) * traction);
+  const tail = input * moving * (drift ? 0.55 - 0.12 * grip : 0.12 - 0.06 * grip);
+  c.slide = approach(c.slide, tail, drift ? 6.5 : 9 * traction);
+  c.side = -v * Math.sin(c.slide);
+
+  c.boost = Math.max(0, c.boost - dt);
+  c.scrape = Math.max(0, c.scrape - dt);
+  if (off > 0) c.boost = 0;
+  if (off > 0 || v < 7 || u.brake > 0.2) c.charge = 0;
+  else if (
+    drift &&
+    Math.abs(c.slide) > 0.125 &&
+    !c.boost &&
+    Math.sign(input) === Math.sign(p.k) &&
+    Math.abs(p.k) > 0.004
+  ) {
+    c.charge = Math.min(1, c.charge + dt / 0.29);
+  } else if (!u.hand) {
+    if (c.charge >= 1) {
+      c.boost = 1.15;
+      c.drifts++;
+    }
+    c.charge = 0;
+  }
+
   c.shift = Math.max(0, c.shift - dt);
   const ratio = ratios[c.gear - 1]!;
   c.rpm = Math.max(950, v * ratio * 124);
-  if (!u.manual) change(c, c.rpm > 7080 ? 1 : c.rpm < 3550 ? -1 : 0);
-  const torque = 295 * (1 + 0.09 * g.engine) * (1 - 0.33 * ((c.rpm - 4500) / 4000) ** 2);
-  const drive = c.shift || c.rpm > 7750 ? 0 : ((torque * ratio * 4.25 * 0.91) / 0.33) * u.gas;
-  const mass = 1260,
-    weight = mass * 9.81;
-  const brake = (u.brake * (0.8 + 0.08 * g.brakes) + Number(u.hand) * 0.31) * weight;
-  const fx = clamp(drive - brake, -mu * weight, mu * weight);
-  const load = clamp(0.55 - c.accel * 0.018, 0.34, 0.77);
-  // Combined slip limits braking and turning on the same contact patch.
-  const lateral = mu * weight * Math.sqrt(Math.max(0.09, 1 - (fx / (mu * weight)) ** 2));
-  const slipF = c.steer - Math.atan2(c.side + 1.16 * c.yaw, Math.max(4, v));
-  const slipR = -Math.atan2(c.side - 1.42 * c.yaw, Math.max(4, v));
-  const front = lateral * load * Math.tanh(10 * slipF) * Math.min(1, v / 3);
-  const rear = lateral * (1 - load) * Math.tanh(11 * slipR) * (u.hand ? 0.21 : 1);
-  c.accel =
-    (fx - 0.43 * v * v - front * Math.sin(c.steer)) / mass -
-    9.81 * (p.slope * Math.cos(c.heading) + surface.roll + off * (0.14 - 0.02 * g.suspension)) -
-    (u.gas ? 0 : 0.00012 * c.rpm);
-  c.speed = clamp(v + (c.accel + c.yaw * c.side) * dt, 0, 68);
-  c.side += ((front * Math.cos(c.steer) + rear) / mass - c.yaw * v) * dt;
-  c.yaw += ((1.16 * front * Math.cos(c.steer) - 1.42 * rear) / 1680 - 0.65 * c.yaw) * dt;
-  const damping = Math.min(1, v / 4);
-  c.side *= damping;
-  c.yaw *= damping;
-  const ds = (v * Math.cos(c.heading) - c.side * Math.sin(c.heading)) / Math.max(0.5, 1 - p.k * c.d);
-  c.d += (v * Math.sin(c.heading) + c.side * Math.cos(c.heading)) * dt;
+  if (!u.manual) change(c, c.rpm > 7080 ? 1 : c.rpm < 4050 ? -1 : 0);
+  const torque = 370 * (1 + 0.09 * g.engine) * (1 - 0.24 * ((c.rpm - 4500) / 4000) ** 2);
+  const power = (torque * ratio * 4.25 * 0.91) / (0.33 * 1260);
+  const drive = c.shift || c.rpm > 7750 ? 0 : Math.min(power, 11 * traction) * (1 + (c.boost ? 0.7 : 0)) * u.gas;
+  const brakes = u.brake * (10 + g.brakes) * (0.65 + 0.42 * grip) + (u.hand ? (drift ? 3 : 7) : 0);
+  const drag = 0.00135 * v * v + surface.roll * 9.81 + p.slope * 6 + (u.gas ? 0 : 1.75);
+  const rough = off * (4 + v * 0.28) * (1 - g.suspension * 0.13);
+  c.accel = drive - brakes - drag - rough - Math.abs(input) * v * (drift ? 0.112 : 0.082);
+  c.speed = clamp(v + c.accel * dt, 0, 64);
+
+  const ds = (v * Math.cos(c.travel)) / Math.max(0.5, 1 - p.k * c.d);
+  c.travel += (c.yaw - ds * p.k) * dt;
+  c.travel *= Math.exp(-dt * ((1 - Math.abs(input)) * 1.55 + off * 3));
+  c.travel = clamp(c.travel, -0.93, 0.93);
+  c.d += v * Math.sin(c.travel) * dt;
+  // A glancing impact costs momentum, but the stage keeps moving.
+  if (Math.abs(c.d) > 5.25) {
+    c.d = Math.sign(c.d) * 5.18;
+    if (!c.scrape) c.speed *= 0.68;
+    c.travel = -Math.sign(c.d) * 0.16;
+    c.yaw = 0;
+    c.slide = 0;
+    c.boost = 0;
+    c.scrape = 0.75;
+  }
+  c.heading = c.travel + c.slide;
   c.s = clamp(c.s + ds * dt, 0, road.length);
-  c.heading += (c.yaw - ds * p.k) * dt;
   c.time += dt;
-  if (Math.abs(c.d) > 6 || Math.abs(c.heading) > 1.65) recover(c);
+}
+
+// Set target times from the actual bends so a winding seed and a fast one
+// reward comparable driving. Account for a standing start and loose surfaces.
+export function targets(road: Stage, id: number) {
+  const grip = surfaces[id]!.mu;
+  let gold = 2.4;
+  for (let s = 0; s < road.length; s += 5) {
+    const turn = Math.abs(road.sample(s).k);
+    gold += 5.65 / Math.min(35 + grip * 3, Math.sqrt((14 + grip * 7) / turn));
+  }
+  return [
+    { label: 'Guld', time: gold, bonus: 600 },
+    { label: 'Silver', time: gold * 1.22, bonus: 350 },
+    { label: 'Brons', time: gold * 1.5, bonus: 150 },
+  ];
 }
