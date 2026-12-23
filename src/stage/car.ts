@@ -1,3 +1,4 @@
+import { damagedBody } from './damage';
 import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -36,13 +37,13 @@ function decal(w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => vo
   return tex;
 }
 
-export function coupe() {
+export function coupe(number = '27', color = 0xf5f6f7) {
   const car = new T.Group(),
     body = new T.Group();
   car.add(body);
   const metal = (color: number, metalness = 0.35, roughness = 0.32) =>
     new T.MeshStandardMaterial({ color, metalness, roughness, side: T.DoubleSide });
-  const paint = metal(0xf5f6f7, 0.36, 0.23),
+  const paint = metal(color, 0.36, 0.23),
     glass = metal(0x152432, 0.81, 0.105),
     black = metal(0x11151c, 0.12, 0.52);
   const red = metal(0xf03c16),
@@ -91,7 +92,7 @@ export function coupe() {
       c.font = 'bold 31px sans-serif';
       c.fillText('RALLY SS', 819, 115);
       c.font = 'italic 900 212px sans-serif';
-      c.fillText('27', 770, 307);
+      c.fillText(number, 770, 307);
       c.restore();
     }
   });
@@ -216,7 +217,7 @@ export function coupe() {
     c.fillStyle = '#101215';
     c.font = 'bold 97px monospace';
     c.textAlign = 'center';
-    c.fillText('SRT 274', 256, 89);
+    c.fillText('SRT ' + number + '4', 256, 89);
   });
   add(new T.PlaneGeometry(0.507, 0.11), new T.MeshStandardMaterial({ map: plate }), 0, 0.585, 2.115);
   const badge = decal(512, 128, (c) => {
@@ -294,5 +295,5 @@ export function coupe() {
     body.remove(mesh);
   }
   for (const [material, geos] of batches) add(mergeGeometries(geos), material);
-  return { car, body, wheels, lamp };
+  return { car, body, wheels, lamp, damage: damagedBody(body) };
 }

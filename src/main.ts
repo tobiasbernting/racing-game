@@ -1,4 +1,5 @@
 import './fonts.css';
+import { liveries, grid, position, prize, tickOpponents } from './stage/race';
 import './stage/style.css';
 import { world } from './stage/world';
 import { engineAudio } from './stage/audio';
@@ -32,11 +33,15 @@ function save() {
   }
 }
 const fresh = () => crypto.getRandomValues(new Uint32Array(2)).join('-');
-const parse = (str: string) => /^([1-4])-([a-z0-9-]{1,48})$/i.exec(str.trim());
+const parse = (str: string) => /^(R?)([1-4])-([a-z0-9-]{1,48})$/i.exec(str.trim());
 const code = parse(location.hash.slice(1));
-let seed = code?.[2]?.toUpperCase() ?? fresh(),
-  id = code ? Number(code[1]) - 1 : Math.floor(Math.random() * 4);
-const key = () => id + 1 + '-' + seed;
+let seed = code?.[3]?.toUpperCase() ?? fresh(),
+  id = code ? Number(code[2]) - 1 : Math.floor(Math.random() * 4);
+let racing = code ? !!code[1] : Math.random() < 0.5;
+let rivals: ReturnType<typeof grid> = [];
+const key = () => (racing ? 'R' : '') + (id + 1) + '-' + seed;
+const place = () => position(car, rivals);
+const placingBonus = () => (racing ? prize(place()) : 0);
 let route = stage(seed),
   car = driver(),
   manual = false,
@@ -61,6 +66,22 @@ const labels = ['Motor', 'Bromsar', 'Fjädring'];
 const tyres = ['Allround', 'Grus / Sand', 'Dubbdäck', 'Asfalt'];
 const select = (name: string, arr: string[], n: number) =>
   `<select id="${name}">${arr.map((t, i) => `<option value="${i}" ${i === n ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+let inspected = 0,
+  angle = 0;
+function inspect(index: number) {
+  inspected = index;
+  const d = (index ? rivals[index - 1]! : car).damage;
+  const severity = [d.front, d.right, d.rear, d.left];
+  angle = Math.max(...severity) ? severity.indexOf(Math.max(...severity)) : 2;
+  lastState = '';
+}
+function inspectionControls() {
+  const numbers = ['27', ...rivals.map((_, i) => liveries[i]!.number)];
+  const damage = (inspected ? rivals[inspected - 1]! : car).damage;
+  const sides = ['Fram', 'Höger', 'Bak', 'Vänster'];
+  const values = [damage.front, damage.right, damage.rear, damage.left];
+  return `<div class="inspection"><label>Kaross · ${sides[angle]} · ${values[angle] ? 'Skadad' : 'Hel'}</label><div class="row">${numbers.map((n, i) => button('inspect' + i, i ? '#' + n : 'Du', i === inspected)).join('')}${button('rotate', 'Vrid')}</div></div>`;
+}
 function menu() {
   keys.clear();
   const b = surfaces[id]!,
@@ -69,11 +90,12 @@ function menu() {
   if (state === 'menu') {
     html = `<small>Specialsträcka &nbsp; / &nbsp; ${(route.length / 1000).toFixed(1)} km</small><h1>${b.place}</h1>
  <div class="row surfaces">${surfaces.map((s, i) => button('s' + i, s.name, i === id)).join('')}</div>
- <label for="seed">Bankod · inkludera siffran för underlag</label>
+ <div class="row modes">${button('opponents', 'Race · 4 bilar', racing)}${button('solo', 'Tidtagning', !racing)}</div>
+ <label for="seed">Bankod · underlag och spelläge</label>
  <div class="row"><input id="seed" maxlength="50" value="${key()}" spellcheck="false">${button('apply', 'Ladda')}${button('new', 'Slumpa')}</div>
- <p>${best ? 'Rekord ' + clock(best) : 'Inget rekord'} &nbsp; · &nbsp; Guld ${clock(medals[0]!.time)}</p>
+ <p>${best ? 'Rekord ' + clock(best) : 'Inget rekord'} &nbsp; · &nbsp; ${racing ? 'Seger +650 kr' : 'Guld ' + clock(medals[0]!.time)}</p>
  <div class="row">${button('manual', manual ? 'Manuell' : 'Automat')}${button('garage', 'Verkstad')}</div>
- <button class="primary" data-action="race">Starta sträckan →</button>
+ <button class="primary" data-action="race">${racing ? 'Starta racet' : 'Starta sträckan'} →</button>
  <p class="tip">Håll handbromsen genom kurvan. Släpp när mätaren är full för en fartboost.</p><p>WASD / pilar kör · Blanksteg handbroms · Q/E växla · C kamera · R bärgning (+5 s) · Esc paus</p>`;
   } else if (state === 'garage') {
     html = `<small>SRT 274 &nbsp; / &nbsp; 4WD</small><h1>Verkstad</h1>
@@ -82,12 +104,12 @@ function menu() {
  <p>Fritt däckbyte. Rätt däck ger 13 % mer grepp än allround. Fel specialdäck ger 14 % mindre.</p>
  ${button('menu', '← Tillbaka')}`;
   } else if (state === 'pause') {
-    html = `<small>${b.place} / ${clock(car.time)}</small><h1>Paus</h1>
+    html = `<small>${b.place} / ${clock(car.time)}</small><h1>Paus</h1>${inspectionControls()}
  <button class="primary" data-action="resume">Fortsätt</button><div class="row">${button('race', 'Starta om')}${button('menu', 'Avbryt')}</div>`;
   } else if (state === 'finish') {
     const medal = medals.find((m) => car.time <= m.time);
-    html = `<small>${medal?.label ?? b.name} · ${record ? 'Nytt rekord' : 'I mål'}</small><h1>${clock(car.time)}</h1>
- <p>Inklusive ${car.penalty} s bärgning · Rekord ${clock(best!)}</p><p>${medals.map((m) => m.label + ' ' + clock(m.time)).join(' · ')}</p><h2>+ ${reward} kr</h2><p>Medalj +${medal?.bonus ?? 0} kr · ${car.drifts} sladdboostar +${driftBonus()} kr</p><p>Bankod &nbsp; ${key()}</p>
+    html = `<small>${racing ? 'Plats ' + place() + ' av 4' : (medal?.label ?? b.name)} · ${record ? 'Nytt rekord' : 'I mål'}</small><h1>${clock(car.time)}</h1>
+ <p>Inklusive ${car.penalty} s bärgning · Rekord ${clock(best!)}</p><p>${racing ? (place() === 1 ? 'Seger!' : 'Placering') + ' +' + placingBonus() + ' kr' : medals.map((m) => m.label + ' ' + clock(m.time)).join(' · ')}</p><h2>+ ${reward} kr</h2><p>Medalj +${medal?.bonus ?? 0} kr · ${car.drifts} sladdboostar +${driftBonus()} kr</p><p>Bankod &nbsp; ${key()}</p>${inspectionControls()}
  <button class="primary" data-action="new">Ny sträcka →</button><div class="row">${button('race', 'Kör igen')}${button('garage', 'Verkstad')}</div>`;
   }
   root.innerHTML = `<section><header><em>RALLY <b>SS</b></em><span>${setup.credits} kr</span></header>${html}
@@ -107,6 +129,7 @@ function price(p: (typeof parts)[number]) {
   return 750 * (1 + setup[p]);
 }
 function rebuild() {
+  rivals = [];
   route = stage(seed);
   medals = targets(route, id);
   view.build(route, id);
@@ -128,6 +151,8 @@ function race() {
 function action(a: string) {
   if (a === 'race') {
     car = driver();
+    rivals = racing ? grid() : [];
+    if (racing) view.prepareGrid();
     count = 2;
     if (window.AudioContext) {
       sound ??= engineAudio();
@@ -148,12 +173,24 @@ function action(a: string) {
     if (count <= 0) recover(car);
     return;
   }
-  if (a === 'pause') state = 'pause';
+  if (a === 'pause') {
+    state = 'pause';
+    inspect(0);
+  }
+  if (a.startsWith('inspect')) inspect(Number(a.at(-1)));
+  if (a === 'rotate') {
+    angle = (angle + 1) % 4;
+    lastState = '';
+  }
   if (a === 'audio') muted = !muted;
   if (a === 'manual') manual = !manual;
   if (a === 'menu' || a === 'garage') {
     state = a;
     car = driver();
+  }
+  if (a === 'opponents' || a === 'solo') {
+    racing = a === 'opponents';
+    if (location.hash) history.replaceState(null, '', '#' + key());
   }
   if (a === 'apply') {
     const field = document.querySelector<HTMLInputElement>('#seed')!;
@@ -164,14 +201,16 @@ function action(a: string) {
       field.reportValidity();
       return;
     }
-    seed = result[2]!.toUpperCase();
-    id = Number(result[1]) - 1;
+    racing = !!result[1];
+    seed = result[3]!.toUpperCase();
+    id = Number(result[2]) - 1;
     history.replaceState(null, '', '#' + key());
     rebuild();
     return;
   }
   if (a === 'new') {
     if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+    racing = !racing;
     seed = fresh();
     rebuild();
     return;
@@ -255,8 +294,10 @@ function input() {
 const driftBonus = () => car.drifts * 50;
 function finish() {
   state = 'finish';
+  inspect(0);
   reward =
     500 +
+    placingBonus() +
     driftBonus() +
     (medals.find((m) => car.time <= m.time)?.bonus ?? 0) +
     Math.round((route.length / car.time) * 34);
@@ -270,7 +311,9 @@ function finish() {
 function hud() {
   const slide = document.querySelector<HTMLElement>('#slide')!;
   slide.textContent = car.scrape
-    ? 'VÄGKANT'
+    ? car.contact
+      ? 'KROCK'
+      : 'VÄGKANT'
     : car.boost
       ? 'BOOST +50 kr'
       : car.charge === 1
@@ -280,9 +323,11 @@ function hud() {
           : '';
   slide.style.setProperty('--charge', (car.boost ? car.boost / 1.15 : car.charge) * 100 + '%');
   const target = medals.find((m) => car.time < m.time);
-  document.querySelector('#target')!.textContent = target
-    ? target.label + '  ' + clock(target.time)
-    : 'Ta dig i mål';
+  document.querySelector('#target')!.textContent = racing
+    ? 'PLATS ' + place() + ' / 4'
+    : target
+      ? target.label + '  ' + clock(target.time)
+      : 'Ta dig i mål';
   const note = route.notes.find((n) => n.at > car.s - 5);
   document.querySelector('progress')!.value = car.s;
   document.querySelector('#timer')!.textContent = clock(car.time) + ' · ' + Math.ceil(route.length - car.s) + ' m';
@@ -308,7 +353,10 @@ function frame(now: number) {
     while (buffer >= dt) {
       buffer -= dt;
       if (count > 0) count -= dt;
-      else step(car, route, id, setup, u);
+      else {
+        step(car, route, id, setup, u);
+        if (rivals.length) tickOpponents(car, rivals, route, id);
+      }
       if (car.s >= route.length) {
         finish();
         break;
@@ -318,7 +366,8 @@ function frame(now: number) {
   }
   sound?.update(car, u, id, !muted && state === 'race');
   if (state === 'race' || lastState !== state || view.dirty()) {
-    view.draw(car, state === 'menu' || state === 'garage', hood, !!u.brake || u.hand);
+    const inspection = state === 'pause' || state === 'finish' ? { index: inspected, angle } : undefined;
+    view.draw(car, state !== 'race', hood, !!u.brake || u.hand, rivals, inspection);
     lastState = state;
   }
   requestAnimationFrame(frame);

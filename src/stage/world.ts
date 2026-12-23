@@ -1,6 +1,7 @@
 import * as T from 'three';
+import { liveries } from './race';
 import { coupe } from './car';
-import { random, surfaces, width, type Stage, type Car } from './model';
+import { driver, random, surfaces, width, type Stage, type Car } from './model';
 
 function pine(snow: boolean) {
   const cvs = document.createElement('canvas');
@@ -48,7 +49,19 @@ export function world() {
   sun.shadow.normalBias = 0.027;
   sun.shadow.bias = -0.00015;
   scene.add(sun, sun.target, new T.HemisphereLight(0xe4efff, 0x94897d, 1.76));
-  const { car, body, wheels, lamp } = coupe();
+  const player = coupe(),
+    { car } = player;
+  const fleet: ReturnType<typeof coupe>[] = [];
+  function prepareGrid() {
+    if (fleet.length) return;
+    for (const spec of liveries) {
+      const model = coupe(spec.number, spec.paint);
+      model.car.visible = false;
+      scene.add(model.car);
+      model.car.add(shadow.clone());
+      fleet.push(model);
+    }
+  }
   scene.add(car);
   // Soft wheel spray in world space. Older particles stay behind as the car turns.
   const canvas = document.createElement('canvas');
@@ -331,31 +344,113 @@ export function world() {
   }
   resize();
   addEventListener('resize', resize);
-  function draw(c: Car, showroom: boolean, hood: boolean, braking: boolean) {
-    for (const { geometry, row } of strips)
-      geometry.setDrawRange(Math.max(0, Math.floor(c.s / 2) - 10) * row, 144 * row);
-    dirty = false;
+  // Small fragments leave the impact face with part of the car's forward
+  // velocity. Use the fixed-step impact age for gravity, including on slow frames.
+  const sparks = new T.InstancedMesh(
+    new T.BoxGeometry(0.026, 0.028, 0.16),
+    new T.MeshBasicMaterial({ color: 0xffbc53 }),
+    48,
+  );
+  sparks.frustumCulled = false;
+  scene.add(sparks);
+  const fragment = new T.Object3D();
+  function scatter(c: Car, age: number, origin: T.Group) {
+    if (age >= 0.43 || c.impact < 0.3) return;
+    const front = c.hitPanel === 'front',
+      rear = c.hitPanel === 'rear';
+    const side = c.hitPanel === 'left' ? -1 : c.hitPanel === 'right' ? 1 : 0;
+    for (let i = 0; i < 12; i++) {
+      const lateral = side || (i % 2) * 2 - 1;
+      const vx = lateral * (1.8 + c.impact * (i % 5)),
+        vy = 1.6 + Math.sin(i * 12) * 1.3;
+      const vz = c.speed * 0.31 + Math.cos(i * 8) * 2;
+      fragment.position.set(
+        lateral * 0.85 + age * vx,
+        0.46 + vy * age - 6 * age * age,
+        (front ? -2 : rear ? 2 : Math.sin(i) * 1.6) + age * vz,
+      );
+      fragment.position.applyQuaternion(origin.quaternion).add(origin.position);
+      fragment.scale.setScalar(1 - age / 0.43);
+      fragment.quaternion.setFromUnitVectors(
+        new T.Vector3(0, 0, 1),
+        new T.Vector3(vx, vy - 12 * age, vz).normalize().applyQuaternion(origin.quaternion),
+      );
+      fragment.updateMatrix();
+      sparks.setMatrixAt(sparks.count++, fragment.matrix);
+    }
+  }
+  // Render the same impact response on every chassis. The envelope is
+  // driven by simulation time so pausing freezes the car mid-rebound.
+  function poseVehicle(model: ReturnType<typeof coupe>, c: Car, braking: boolean) {
+    const { car, body, lamp, wheels } = model;
     const p = road.sample(c.s),
       a = p.a + c.heading;
+    const age = 0.75 - c.scrape;
+    const pulse = c.impact * (c.scrape / 0.75) ** 2;
+    const recoil = pulse * Math.sin(age * 16);
+    model.damage(c.damage);
     car.position.set(p.x + c.d * Math.cos(p.a), p.y, p.z + c.d * Math.sin(p.a));
     car.rotation.set(Math.atan(p.slope), -a, 0, 'YXZ');
     // Suspend the shell independently so all four tyres stay planted.
     body.rotation.set(c.accel * 0.0023, 0, T.MathUtils.clamp(c.yaw * c.speed * 0.0023, -0.068, 0.068));
     body.position.y = Math.min(1, c.speed / 20) * (surfaceId === 3 ? 0.002 : 0.009) * Math.sin(c.s * 1.25);
-    camera.fov = showroom ? 57 : 59 + Math.min(8, c.speed * 0.18) + Math.min(1, c.boost * 3) * 4;
-
-    spray(c);
     lamp.emissiveIntensity = braking ? 3 : 0.27;
     wheels.forEach((w, i) => w.rotation.set(-c.s / 0.34, i % 2 ? 0 : -c.steer + c.slide * 0.65, 0, 'YXZ'));
-    const angle = showroom ? a + 0.68 : p.a + (hood ? c.heading : c.travel * 0.81 + c.slide * 0.16);
+
+    car.rotation.y += c.kick * recoil * 0.53;
+    car.rotation.z = c.kick * recoil * 0.32;
+    car.position.y += Math.abs(recoil) * 0.38;
+    body.rotation.x += recoil * 0.14;
+    scatter(c, age, car);
+    return { p, a, recoil };
+  }
+  function draw(
+    c: Car,
+    showroom: boolean,
+    hood: boolean,
+    braking: boolean,
+    rivals: Car[],
+    inspection?: { index: number; angle: number },
+  ) {
+    const focus = inspection?.index ? fleet[inspection.index - 1]! : player;
+    if (inspection) {
+      const selected = inspection.index ? rivals[inspection.index - 1]! : c;
+      c = { ...driver(), damage: selected.damage };
+    }
+    player.car.visible = focus === player;
+    const car = focus.car;
+    for (const { geometry, row } of strips)
+      geometry.setDrawRange(Math.max(0, Math.floor(c.s / 2) - 10) * row, 144 * row);
+    dirty = false;
+    sparks.count = 0;
+    const { p, a, recoil } = poseVehicle(focus, c, !showroom && braking);
+    fleet.forEach((model, i) => {
+      if (model === focus) {
+        model.car.visible = true;
+        return;
+      }
+      const other = rivals[i];
+      model.car.visible =
+        !!other && !showroom && other.s < road.length && other.s - c.s > -2.25 && other.s - c.s < 220;
+      if (model.car.visible && other) poseVehicle(model, other, other.accel < -2);
+    });
+    sparks.instanceMatrix.needsUpdate = sparks.count > 0;
+    camera.fov = inspection ? 62 : showroom ? 57 : 59 + Math.min(8, c.speed * 0.18) + Math.min(1, c.boost * 3) * 4;
+
+    spray(c);
+    const angle = inspection
+      ? a + Math.PI + (inspection.angle * Math.PI) / 2 + 0.39
+      : showroom
+        ? a + 0.68
+        : p.a + (hood ? c.heading : c.travel * 0.81 + c.slide * 0.16);
     const distance = showroom
       ? innerWidth < 700
         ? Math.max(6, 4.35 / camera.aspect)
         : 5
       : hood
         ? -0.87
-        : Math.max(5.48, 2.95 / camera.aspect) + c.speed * 0.022;
-    const height = showroom ? 1.64 : hood ? 1.34 : 2.42;
+        : Math.max(rivals.length ? 6.12 : 5.48, 2.95 / camera.aspect) + c.speed * 0.022;
+    const height = showroom ? 1.64 : hood ? 1.34 : rivals.length ? 2.84 : 2.42;
     camera.position
       .copy(car.position)
       .add(new T.Vector3(-Math.sin(angle) * distance, height - distance * p.slope, Math.cos(angle) * distance));
@@ -371,6 +466,8 @@ export function world() {
           ),
         ),
     );
+    camera.rotateZ(recoil * c.kick * 0.044);
+    camera.position.y += recoil * 0.13;
     camera.setViewOffset(
       innerWidth,
       innerHeight,
@@ -383,5 +480,5 @@ export function world() {
     sun.target.position.copy(car.position);
     renderer.render(scene, camera);
   }
-  return { build, draw, dirty: () => dirty };
+  return { build, draw, prepareGrid, dirty: () => dirty };
 }

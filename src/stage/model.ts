@@ -113,6 +113,11 @@ export const driver = () => ({
   boost: 0,
   drifts: 0,
   scrape: 0,
+  impact: 0,
+  kick: 0,
+  contact: false,
+  hitPanel: 'front' as Panel,
+  damage: { front: 0, rear: 0, left: 0, right: 0 },
   yaw: 0,
   steer: 0,
   rpm: 950,
@@ -123,11 +128,22 @@ export const driver = () => ({
   penalty: 0,
 });
 export type Car = ReturnType<typeof driver>;
+export type Panel = 'front' | 'rear' | 'left' | 'right';
+export function hit(c: Car, panel: Panel, strength: number, kick: number, contact: boolean) {
+  c.scrape = 0.75;
+  c.impact = clamp(strength, 0.25, 1);
+  c.kick = kick;
+  c.contact = contact;
+  c.hitPanel = panel;
+  c.damage[panel] = Math.min(1, c.damage[panel] + 0.22 + 0.58 * c.impact);
+  c.boost = c.charge = 0;
+}
 export function recover(c: Car) {
   Object.assign(c, driver(), {
     s: Math.max(0, c.s - 3),
     time: c.time + 5,
     drifts: c.drifts,
+    damage: c.damage,
     penalty: c.penalty + 5,
   });
 }
@@ -208,12 +224,14 @@ export function step(c: Car, road: Stage, id: number, g: Setup, u: Input) {
   // A glancing impact costs momentum, but the stage keeps moving.
   if (Math.abs(c.d) > 5.25) {
     c.d = Math.sign(c.d) * 5.18;
-    if (!c.scrape) c.speed *= 0.68;
+    if (!c.scrape) {
+      hit(c, c.d < 0 ? 'left' : 'right', (v * (0.3 + Math.abs(c.travel))) / 19, -Math.sign(c.d), false);
+      c.speed *= 0.68;
+    }
     c.travel = -Math.sign(c.d) * 0.16;
     c.yaw = 0;
     c.slide = 0;
     c.boost = 0;
-    c.scrape = 0.75;
   }
   c.heading = c.travel + c.slide;
   c.s = clamp(c.s + ds * dt, 0, road.length);

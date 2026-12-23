@@ -337,3 +337,33 @@ strong {
     display: none;
   }
 }
+.modes {
+  margin: 8px 0 15px;
+}
+.surfaces:has(+ .modes) {
+  margin-bottom: 0;
+}
+@media (max-height: 780px) {
+  section {
+    padding-block: 18px;
+  }
+  header {
+    margin-bottom: 12px;
+  }
+  h1 {
+    margin-bottom: 14px;
+  }
+  .row button,
+  .row input {
+    padding-block: 9px;
+  }
+  footer {
+    margin-top: 10px;
+  }
+}
+.inspection {
+  margin: 14px 0;
+}
+.inspection button {
+  padding: 9px 5px;
+}

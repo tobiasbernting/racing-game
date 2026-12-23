@@ -1,13 +1,16 @@
 # Rally SS
 
-Ett webbrally med tidtagning för en förare och en fyrhjulsdriven bil. Kör en specialsträcka, tjäna pengar och utveckla bilen i verkstaden. Rekord, pengar, monterade däck och uppgraderingar sparas i webbläsaren.
+Ett webbrally med tidtagning och fyrbilslopp. Kör en specialsträcka, tjäna pengar och utveckla bilen i verkstaden. Rekord, pengar, monterade däck och uppgraderingar sparas i webbläsaren.
 
 ## Spela
 
 Använd Node 22.12+ eller 24 och pnpm 10.28. Kör `pnpm install --frozen-lockfile` och `pnpm dev`. Öppna adressen som Vite skriver ut i en webbläsare med WebGL 2.
 
-- Varje laddning utan bankod ger ett nytt slumpfrö. **Slumpa** skapar en ny sträcka på valt underlag. Välj ett annat underlag för att jämföra samma väg i olika förhållanden.
-- **Ladda** läser bankoden och lägger den i länken. Exempelvis ger `#2-TEST` en två kilometer lång snösträcka. Första siffran anger grus (1), snö (2), sand (3) eller asfalt (4). Resten styr svängar, höjdprofil och omgivning.
+- Varje laddning utan bankod ger ett nytt slumpfrö. **Slumpa** och **Ny sträcka** byter mellan race och tidtagning på valt underlag. Du kan också växla läge manuellt.
+- **Race · 4 bilar** har tre datorförare. Kör om dem för att få placeringsbonus på 650, 350 eller 150 kr för de tre första platserna. **Tidtagning** körs utan motståndare. Båda lägena har medaljer och separata rekord.
+- Kollisioner knuffar bilarna ur kurs, bucklar plåten och repar lacken på båda bilarna. Skadorna är kosmetiska och sitter kvar efter bärgning. Pausa eller gå i mål för att välja bil och trycka på **Vrid** för att inspektera varje sida. En ny start återställer karosserna.
+- Välj ett annat underlag för att jämföra samma väg i olika förhållanden.
+- **Ladda** läser bankoden och lägger den i länken. Exempelvis ger `#2-TEST` en två kilometer lång snösträcka. Skriv `#R2-TEST` i länken för ett race på samma väg. Första siffran anger grus (1), snö (2), sand (3) eller asfalt (4). Resten styr svängar, höjdprofil och omgivning.
 - Noterna visar nästa sväng och avståndet till den. Ett är snävast och sex är snabbast. Bromsa före snäva svängar för att kunna svänga mer.
 - Håll handbromsen medan du styr in i en kurva i minst 26 km/h. När **SLÄPP HB!** visas släpper du handbromsen och gasar. Då får du en kort fartboost och 50 kr vid målgång. Kör du ut på vägrenen försvinner laddningen.
 - Tiderna för guld, silver och brons beror på vägens längd, kurvor och underlag. Medaljerna ger 600, 350 respektive 150 kr.
@@ -29,7 +32,7 @@ Pekknappar visas på pekskärmar. Använd mus eller pekskärm i menyerna.
 
 `src/main.ts` startar specialsträckorna. Den tidigare roguelite-versionens källkod och tester ligger kvar för referens utanför spelpaketet. [Äldre dokumentation](docs/legacy-rally.md).
 
-- `src/stage/model.ts` samplar vägen varje meter. Arkadstyrningen körs i 120 steg per sekund. Karossens riktning och rörelseriktningen kan skilja sig under en sladd. Bilen rätar upp sig när du släpper handbromsen. Vid en avåkning tappar du fart och styr tillbaka utan automatisk bärgning. Däck, underlag och uppgraderingar påverkar styrning, acceleration och bromssträcka. Dekor har inga individuella kollisionskroppar. Modellen saknar backväxel och skador.
+- `src/stage/model.ts` samplar vägen varje meter. Arkadstyrningen körs i 120 steg per sekund. Karossens riktning och rörelseriktningen kan skilja sig under en sladd. Bilen rätar upp sig när du släpper handbromsen. Vid en avåkning tappar du fart och styr tillbaka utan automatisk bärgning. Däck, underlag och uppgraderingar påverkar styrning, acceleration och bromssträcka. Dekor har inga individuella kollisionskroppar. Modellen saknar backväxel. `src/stage/race.ts` hanterar datorförare och kollisioner. `src/stage/damage.ts` ändrar karossens form och lack vid smällar.
 - `src/stage/world.ts` bygger vägbana, terräng, reflexstolpar, vegetation, stenar och mål. `src/stage/car.ts` bygger bilen. Three.js sköter rendering, material, miljöreflektioner och skuggor. Programvarurendering använder lägre upplösning utan skuggkarta.
 - Kör `pnpm typecheck`, `pnpm test` och `pnpm build`. För enbart specialsträckornas tester används `pnpm exec vitest run src/stage`. Testföraren kör samma bankod på fyra underlag.
 
