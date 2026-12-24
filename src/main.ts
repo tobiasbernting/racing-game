@@ -7,6 +7,8 @@ import {
   targets,
   driver,
   garage,
+  repair,
+  repairCost,
   dt,
   step,
   recover,
@@ -43,7 +45,7 @@ const key = () => (racing ? 'R' : '') + (id + 1) + '-' + seed;
 const place = () => position(car, rivals);
 const placingBonus = () => (racing ? prize(place()) : 0);
 let route = stage(seed),
-  car = driver(),
+  car = driver(setup.damage),
   manual = false,
   hood = false,
   muted = false;
@@ -94,11 +96,14 @@ function menu() {
  <label for="seed">Bankod · underlag och spelläge</label>
  <div class="row"><input id="seed" maxlength="50" value="${key()}" spellcheck="false">${button('apply', 'Ladda')}${button('new', 'Slumpa')}</div>
  <p>${best ? 'Rekord ' + clock(best) : 'Inget rekord'} &nbsp; · &nbsp; ${racing ? 'Seger +650 kr' : 'Guld ' + clock(medals[0]!.time)}</p>
- <div class="row">${button('manual', manual ? 'Manuell' : 'Automat')}${button('garage', 'Verkstad')}</div>
+ <div class="row">${button('manual', manual ? 'Manuell' : 'Automat')}${button('garage', repairCost(setup) ? 'Verkstad · ' + repairCost(setup) + ' kr' : 'Verkstad')}</div>
  <button class="primary" data-action="race">${racing ? 'Starta racet' : 'Starta sträckan'} →</button>
  <p class="tip">Håll handbromsen genom kurvan. Släpp när mätaren är full för en fartboost.</p><p>WASD / pilar kör · Blanksteg handbroms · Q/E växla · C kamera · R bärgning (+5 s) · Esc paus</p>`;
   } else if (state === 'garage') {
     html = `<small>SRT 274 &nbsp; / &nbsp; 4WD</small><h1>Verkstad</h1>
+ <div class="row"><span>Kaross · ${['Fram', 'Höger', 'Bak', 'Vänster'][angle]}</span>${button('rotate', 'Vrid')}</div>
+ <div class="part service"><div>Skador<label>Front ${Math.round(setup.damage.front * 100)} % · Bak ${Math.round(setup.damage.rear * 100)} % · Sidor ${Math.round((setup.damage.left + setup.damage.right) * 50)} %</label></div>${repairCost(setup) ? button('repair', 'Laga · ' + repairCost(setup) + ' kr') : 'Hel'}</div>
+ <p>Skador minskar acceleration, bromskraft och styrförmåga med högst 8 %.</p>
  ${parts.map((p, i) => `<div class="part"><div>${labels[i]} &nbsp; ${setup[p]}/3<label>${['+9 % vridmoment', '+10 % bromskraft', 'Mer grepp utanför vägen'][i]}</label></div>${setup[p] === 3 ? 'Max' : button('p' + i, price(p) + ' kr')}</div>`).join('')}
  <div class="part">Däck ${select('tyres', tyres, setup.tyres)}</div>
  <p>Fritt däckbyte. Rätt däck ger 13 % mer grepp än allround. Fel specialdäck ger 14 % mindre.</p>
@@ -110,7 +115,7 @@ function menu() {
     const medal = medals.find((m) => car.time <= m.time);
     html = `<small>${racing ? 'Plats ' + place() + ' av 4' : (medal?.label ?? b.name)} · ${record ? 'Nytt rekord' : 'I mål'}</small><h1>${clock(car.time)}</h1>
  <p>Inklusive ${car.penalty} s bärgning · Rekord ${clock(best!)}</p><p>${racing ? (place() === 1 ? 'Seger!' : 'Placering') + ' +' + placingBonus() + ' kr' : medals.map((m) => m.label + ' ' + clock(m.time)).join(' · ')}</p><h2>+ ${reward} kr</h2><p>Medalj +${medal?.bonus ?? 0} kr · ${car.drifts} sladdboostar +${driftBonus()} kr</p><p>Bankod &nbsp; ${key()}</p>${inspectionControls()}
- <button class="primary" data-action="new">Ny sträcka →</button><div class="row">${button('race', 'Kör igen')}${button('garage', 'Verkstad')}</div>`;
+ <button class="primary" data-action="new">Ny sträcka →</button><div class="row">${button('race', 'Kör igen')}${button('garage', repairCost(setup) ? 'Verkstad · ' + repairCost(setup) + ' kr' : 'Verkstad')}</div>`;
   }
   root.innerHTML = `<section><header><em>RALLY <b>SS</b></em><span>${setup.credits} kr</span></header>${html}
  <footer>${button('audio', muted ? 'Ljud av' : 'Ljud på')} ${saved ? 'SRT 274 &nbsp; / &nbsp; 4WD' : 'Det gick inte att spara'}</footer></section>`;
@@ -133,7 +138,7 @@ function rebuild() {
   route = stage(seed);
   medals = targets(route, id);
   view.build(route, id);
-  car = driver();
+  car = driver(setup.damage);
   state = 'menu';
   menu();
 }
@@ -143,14 +148,14 @@ function race() {
   previous = performance.now();
   buffer = 0;
   const touch = (k: string, t: string) => `<button data-key="${k}">${t}</button>`;
-  root.innerHTML = `<div class="hud"><progress max="${route.length}"></progress><div id="timer"></div><div id="note"></div>
+  root.innerHTML = `<div class="hud"><progress max="${route.length}"></progress><div id="timer"></div>${racing ? '<div id="mirror"></div>' : ''}<div id="note"></div>
  <div class="options">${button('camera', 'C')}${button('reset', 'R')}${button('pause', 'Paus')}</div>
  <div id="target"></div><div id="slide"></div><strong></strong><div id="dash"></div>
  <div class="touch left">${touch('ArrowLeft', '←')}${touch('ArrowRight', '→')}</div><div class="touch right">${manual ? touch('KeyQ', '−') + touch('KeyE', '+') : ''}${touch('Space', 'HB')}${touch('ArrowDown', 'Broms')}${touch('ArrowUp', 'Gas')}</div></div>`;
 }
 function action(a: string) {
   if (a === 'race') {
-    car = driver();
+    car = driver(setup.damage);
     rivals = racing ? grid() : [];
     if (racing) view.prepareGrid();
     count = 2;
@@ -173,6 +178,15 @@ function action(a: string) {
     if (count <= 0) recover(car);
     return;
   }
+  if (a === 'repair') {
+    if (!repair(setup)) {
+      document.querySelector('footer')!.textContent = 'Kör fler sträckor för att ha råd med reparationen';
+      return;
+    }
+    car = driver(setup.damage);
+    lastState = '';
+    save();
+  }
   if (a === 'pause') {
     state = 'pause';
     inspect(0);
@@ -186,7 +200,8 @@ function action(a: string) {
   if (a === 'manual') manual = !manual;
   if (a === 'menu' || a === 'garage') {
     state = a;
-    car = driver();
+    if (a === 'garage') inspect(0);
+    car = driver(setup.damage);
   }
   if (a === 'opponents' || a === 'solo') {
     racing = a === 'opponents';
@@ -349,6 +364,7 @@ function frame(now: number) {
   previous = now;
   const u = input();
   if (state === 'race') {
+    const damageBefore = repairCost(setup);
     buffer += elapsed;
     while (buffer >= dt) {
       buffer -= dt;
@@ -362,11 +378,15 @@ function frame(now: number) {
         break;
       }
     }
-    if (state === 'race') hud();
+    if (state === 'race') {
+      if (repairCost(setup) !== damageBefore) save();
+      hud();
+    }
   }
   sound?.update(car, u, id, !muted && state === 'race');
   if (state === 'race' || lastState !== state || view.dirty()) {
-    const inspection = state === 'pause' || state === 'finish' ? { index: inspected, angle } : undefined;
+    const inspection =
+      state === 'pause' || state === 'finish' || state === 'garage' ? { index: inspected, angle } : undefined;
     view.draw(car, state !== 'race', hood, !!u.brake || u.hand, rivals, inspection);
     lastState = state;
   }

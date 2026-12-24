@@ -1,4 +1,4 @@
-import { clamp, driver, garage, hit, step, type Car, type Stage, type Panel } from './model.ts';
+import { dt, clamp, driver, garage, hit, step, type Car, type Stage, type Panel } from './model.ts';
 
 export const liveries = [
   { number: '14', paint: 0xffbb1d },
@@ -102,7 +102,20 @@ export function collide(a: Car, b: Car) {
 }
 export function tickOpponents(player: Car, rivals: Car[], road: Stage, id: number) {
   const field = [player, ...rivals];
-  for (const [i, c] of rivals.entries()) if (c.s < road.length) drive(c, i, road, id, field);
+  for (const [i, c] of rivals.entries()) {
+    if (c.s < road.length) drive(c, i, road, id, field);
+    else {
+      // Preserve the finish time and ranking while clearing the racing line.
+      const distance = 24 + 12 * i - c.runout;
+      c.runout += Math.min(distance, c.speed * dt);
+      c.speed = Math.min(c.speed, Math.sqrt(Math.max(0, 20 * distance)));
+      c.d += ((i % 2 ? -1 : 1) * 2.1 - c.d) * dt * 1.6;
+      c.heading *= 1 - 3 * dt;
+      c.slide *= 1 - 3 * dt;
+      c.scrape = Math.max(0, c.scrape - dt);
+      c.accel = -Math.min(9, c.speed);
+    }
+  }
   for (let i = 0; i < field.length; i++)
     for (let j = i + 1; j < field.length; j++) {
       const a = field[i]!,

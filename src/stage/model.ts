@@ -92,7 +92,9 @@ export function stage(seed: string) {
   return { seed, length, notes, sample };
 }
 export type Stage = ReturnType<typeof stage>;
+const intact = () => ({ front: 0, rear: 0, left: 0, right: 0 });
 export const garage = () => ({
+  damage: intact(),
   credits: 1500,
   engine: 0,
   brakes: 0,
@@ -101,8 +103,18 @@ export const garage = () => ({
   bests: {} as Record<string, number>,
 });
 export type Setup = ReturnType<typeof garage>;
-export const driver = () => ({
+export const repairCost = (setup: Setup) =>
+  Math.ceil(Object.values(setup.damage).reduce((a, b) => a + b, 0) * 100);
+export function repair(setup: Setup) {
+  const cost = repairCost(setup);
+  if (!cost || cost > setup.credits) return false;
+  setup.credits -= cost;
+  setup.damage = intact();
+  return true;
+}
+export const driver = (damage = intact()) => ({
   s: 0,
+  runout: 0,
   d: 0,
   heading: 0,
   speed: 0,
@@ -117,7 +129,7 @@ export const driver = () => ({
   kick: 0,
   contact: false,
   hitPanel: 'front' as Panel,
-  damage: { front: 0, rear: 0, left: 0, right: 0 },
+  damage,
   yaw: 0,
   steer: 0,
   rpm: 950,
@@ -166,21 +178,33 @@ export function step(c: Car, road: Stage, id: number, g: Setup, u: Input) {
   const off = clamp((Math.abs(c.d) - width + 0.5) / 1.65, 0, 1);
   const match = [1, 2, 1, 3][id] === g.tyres;
   const grip = surface.mu * (match ? 1.13 : g.tyres === 0 ? 1 : 0.86);
+  // The maximum loss on each system is small enough to finish the stage.
+  const steeringLoss = 0.04 * (c.damage.left + c.damage.right);
   const traction = (0.72 + 0.33 * grip) * (1 - off * (0.32 - 0.055 * g.suspension));
   const moving = clamp(v / 7, 0, 1);
   const drift = u.hand && v > 7 && Math.abs(u.turn) > 0.12;
   const approach = (value: number, target: number, rate: number) =>
     value + (target - value) * (1 - Math.exp(-rate * dt));
-  const wheel = 0.55 / (1 + v / 10);
-  c.steer = approach(c.steer, u.turn * wheel, u.turn ? 10 : 17);
-  const input = clamp(c.steer / wheel, -1, 1);
-  // Speed-sensitive steering and a gradual return to straight ahead. No
-  // steering input follows a tangent, so bends still need to be driven.
-  const rate = Math.min(1.8, (1.54 / (1 + (v / 33) ** 2)) * traction);
+  // Adapt main's steering lock and slip-angle assist (src/rally/car.ts)
+  // to the stage's positive-right convention. Ease the help while turning.
+  const wheel = 0.62 / (1 + v / 11);
+  const slip = clamp((Math.abs(c.slide) - 0.2) / 0.2, 0, 1);
+  const hold = Math.abs(u.turn) * (1 - slip * slip * (3 - 2 * slip));
+  const assist = u.hand ? 0.5 : 1.3 * (1 - 0.75 * hold);
+  const correction = clamp(c.slide * 0.4 * assist, -wheel * 0.48, wheel * 0.48);
+  const steerGoal = u.turn * wheel - correction;
+  const reversing = u.turn * c.slide < 0;
+  const wheelRate = (reversing ? 4 : 2.9) * dt;
+  c.steer += clamp(steerGoal - c.steer, -wheelRate, wheelRate);
+  // Wheel angle includes countersteer. Preserve the momentum of the car
+  // while the front wheels catch the slide.
+  const input = clamp((c.steer + correction * 0.72) / wheel, -1, 1);
+  const rate = Math.min(1.8, (1.54 / (1 + (v / 33) ** 2)) * traction) * (1 - steeringLoss);
   const target = rate * input * moving * (drift ? 1.32 : 1);
-  c.yaw = approach(c.yaw, target, (u.turn ? 11 : 18) * traction);
+  c.yaw = approach(c.yaw, target, (reversing ? 12 : u.turn ? 8.5 : 7) * traction);
   const tail = input * moving * (drift ? 0.55 - 0.12 * grip : 0.12 - 0.06 * grip);
-  c.slide = approach(c.slide, tail, drift ? 6.5 : 9 * traction);
+  const catchRate = (reversing ? 7 : 2.55 + grip * 1.25) * (1 - 0.07 * c.damage.rear);
+  c.slide = approach(c.slide, tail, drift ? 6.5 : catchRate);
   c.side = -v * Math.sin(c.slide);
 
   c.boost = Math.max(0, c.boost - dt);
@@ -213,12 +237,17 @@ export function step(c: Car, road: Stage, id: number, g: Setup, u: Input) {
   const brakes = u.brake * (10 + g.brakes) * (0.65 + 0.42 * grip) + (u.hand ? (drift ? 3 : 7) : 0);
   const drag = 0.00135 * v * v + surface.roll * 9.81 + p.slope * 6 + (u.gas ? 0 : 1.75);
   const rough = off * (4 + v * 0.28) * (1 - g.suspension * 0.13);
-  c.accel = drive - brakes - drag - rough - Math.abs(input) * v * (drift ? 0.112 : 0.082);
+  c.accel =
+    drive * (1 - 0.08 * c.damage.front) -
+    brakes * (1 - 0.07 * c.damage.rear) -
+    drag -
+    rough -
+    Math.abs(input) * v * (drift ? 0.112 : 0.082);
   c.speed = clamp(v + c.accel * dt, 0, 64);
 
   const ds = (v * Math.cos(c.travel)) / Math.max(0.5, 1 - p.k * c.d);
   c.travel += (c.yaw - ds * p.k) * dt;
-  c.travel *= Math.exp(-dt * ((1 - Math.abs(input)) * 1.55 + off * 3));
+  c.travel *= Math.exp(-dt * ((1 - Math.abs(input)) * 0.64 + off * 2.5));
   c.travel = clamp(c.travel, -0.93, 0.93);
   c.d += v * Math.sin(c.travel) * dt;
   // A glancing impact costs momentum, but the stage keeps moving.
@@ -229,8 +258,8 @@ export function step(c: Car, road: Stage, id: number, g: Setup, u: Input) {
       c.speed *= 0.68;
     }
     c.travel = -Math.sign(c.d) * 0.16;
-    c.yaw = 0;
-    c.slide = 0;
+    c.yaw *= 0.3;
+    c.slide *= 0.5;
     c.boost = 0;
   }
   c.heading = c.travel + c.slide;

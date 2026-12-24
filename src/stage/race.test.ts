@@ -74,6 +74,7 @@ for (const [id, surface] of surfaces.entries())
     const times = rivals.map((r) => r.time);
     tickOpponents(player, rivals, route, id);
     expect(rivals.map((r) => r.time)).toEqual(times);
+    expect(rivals.every((r) => r.runout > 0)).toBe(true);
   });
 test('a contact in the pack can be overtaken and a restart creates a clean field', () => {
   const player = { ...driver(), s: 20 },

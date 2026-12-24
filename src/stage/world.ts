@@ -1,4 +1,7 @@
+import { atmosphere, vergeTexture } from './atmosphere';
+import { tyreTracks } from './tracks';
 import * as T from 'three';
+import { rearView } from './mirror';
 import { liveries } from './race';
 import { coupe } from './car';
 import { driver, random, surfaces, width, type Stage, type Car } from './model';
@@ -11,20 +14,36 @@ function pine(snow: boolean) {
     rng = random('spruce');
   ctx.fillStyle = '#372f27';
   ctx.fillRect(187, 30, 10, 738);
-  for (let i = 666; i > 4; i -= 3) {
-    const side = rng() < 0.5 ? -1 : 1,
-      span = (0.4 + rng() * 0.6) * i * 0.265;
-    const angle = rng() * 0.53 - 0.08;
-    for (let j = 0; j < span; j += 1.2) {
-      const x = 192 + side * j,
-        y = i + j * angle,
-        light = rng() * 23 + (side < 0 ? 6 : 0);
-      ctx.strokeStyle = snow && rng() < 0.22 ? '#ccd5de' : 'hsl(92 23% ' + (9 + light) + '%)';
-      ctx.lineWidth = 2 + rng() * 4;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + side * (rng() * 18), y + (rng() - 0.28) * Math.min(50, i * 0.5));
-      ctx.stroke();
+  // Irregular tiers of drooping boughs, with thinner branch tips and
+  // snow resting on the upper side. Leave gaps between the tiers.
+  for (let tier = 0; tier < 42; tier++) {
+    const y = 645 - tier * 15.3;
+    for (let j = 0; j < 9; j++) {
+      const side = j % 2 ? 1 : -1;
+      const length = (0.18 + 0.82 * rng()) * (19 + y * 0.246);
+      const droop = length * (0.23 + 0.46 * rng());
+      const tone = 13 + rng() * 17 + (side < 0 ? 4 : 0);
+      ctx.lineCap = 'round';
+      for (let d = 0; d < length; d += 1.2) {
+        const u = d / length;
+        const base = y + droop * (1 - (1 - u) ** 1.4);
+        const x = 192 + d * side;
+        const tip = (0.24 + rng()) * (1 - u * 0.76) * Math.min(32, y * 0.33);
+        ctx.beginPath();
+        ctx.moveTo(x, base);
+        ctx.lineTo(x + side * tip * 0.45, base + tip);
+        ctx.strokeStyle = 'hsl(105 23% ' + (tone + rng() * 6) + '%)';
+        ctx.lineWidth = 2 + rng() * 3;
+        ctx.stroke();
+        if (snow && rng() > 0.22) {
+          ctx.beginPath();
+          ctx.moveTo(x - 1, base - 1);
+          ctx.lineTo(x + side * 4, base + tip * 0.33);
+          ctx.lineWidth = 2 + rng() * 5;
+          ctx.strokeStyle = 'hsl(210 22% ' + (tone + 50) + '%)';
+          ctx.stroke();
+        }
+      }
     }
   }
   const tex = new T.CanvasTexture(cvs);
@@ -35,6 +54,8 @@ export function world() {
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(61, 1, 0.08, 320);
   const renderer = new T.WebGLRenderer({ antialias: true });
+  const tracks = tyreTracks(scene);
+  const mirror = rearView(renderer, scene);
   const gl = renderer.getContext(),
     info = gl.getExtension('WEBGL_debug_renderer_info');
   const software = info && /swiftshader|llvmpipe/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
@@ -48,7 +69,10 @@ export function world() {
   Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 0.5, far: 130 });
   sun.shadow.normalBias = 0.027;
   sun.shadow.bias = -0.00015;
-  scene.add(sun, sun.target, new T.HemisphereLight(0xe4efff, 0x94897d, 1.76));
+  const fill = new T.HemisphereLight();
+  scene.add(sun, sun.target, fill);
+  const air = atmosphere(scene, sun, fill),
+    grassMap = vergeTexture();
   const player = coupe(),
     { car } = player;
   const fleet: ReturnType<typeof coupe>[] = [];
@@ -80,44 +104,51 @@ export function world() {
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.065;
   car.add(shadow);
-  const dust = Array.from({ length: 36 }, () => {
+  // Each vehicle sheds its own plume. The particles retain their position
+  // in the world and drift across the stage rather than following the car.
+  const dust = Array.from({ length: 104 }, () => {
     const sprite = new T.Sprite(new T.SpriteMaterial({ map: soft, transparent: true, depthWrite: false }));
     sprite.visible = false;
     scene.add(sprite);
-    return { sprite, born: -10, base: 0 };
+    return { sprite, born: -10, origin: new T.Vector3(), strength: 0, side: 0 };
   });
   let surfaceId = 0,
-    lastDust = 0,
-    particle = 0;
-  function spray(c: Car) {
+    particle = 0,
+    lastDust = -1;
+  function spray(c: Car, rivals: Car[]) {
     if (c.time < lastDust) {
-      lastDust = 0;
       for (const puff of dust) puff.born = -10;
+      lastDust = -1;
     }
-    const slip = Math.min(1, Math.abs(c.side) / 4);
-    if (
-      c.speed > 4 &&
-      c.time - lastDust > 0.035 &&
-      (surfaceId !== 3 || Math.abs(c.slide) > 0.14 || Math.abs(c.d) > width)
-    ) {
+    if (c.time - lastDust > 0.062) {
       lastDust = c.time;
-      for (const sign of [-1, 1]) {
-        const puff = dust[particle++ % dust.length]!;
-        puff.born = c.time;
-        puff.sprite.position
-          .set(sign * 0.94, 0.22, 1.87)
-          .applyQuaternion(car.quaternion)
-          .add(car.position);
-        puff.base = puff.sprite.position.y;
+      for (const [i, vehicle] of [c, ...rivals].entries()) {
+        const source = i ? fleet[i - 1]!.car : car;
+        const slip = Math.min(1, Math.abs(vehicle.side) / 5);
+        if (!source.visible || vehicle.speed < 4 || Math.abs(vehicle.s - c.s) > 80) continue;
+        if (surfaceId === 3 && slip < 0.62 && Math.abs(vehicle.d) < width) continue;
+        for (const side of [-1, 1]) {
+          const puff = dust[particle++ % dust.length]!;
+          puff.born = c.time;
+          puff.side = side;
+          puff.strength = Math.min(1, vehicle.speed / 20) * (0.38 + slip * 0.5 + (surfaceId === 2 ? 0.18 : 0));
+          puff.origin
+            .set(side * 0.91, 0.15, 1.76)
+            .applyQuaternion(source.quaternion)
+            .add(source.position);
+        }
       }
     }
-    for (const { sprite, born, base } of dust) {
+    for (const { sprite, born, origin, strength, side } of dust) {
       const age = c.time - born;
-      sprite.visible = age >= 0 && age < 0.62;
+      sprite.visible = age >= 0 && age < 0.85;
       if (!sprite.visible) continue;
-      sprite.scale.setScalar(0.32 + age * 2.35);
-      sprite.material.opacity = (0.28 + slip * 0.45) * (1 - age / 0.62);
-      sprite.position.y = base + age * 0.64;
+      sprite.position.copy(origin);
+      sprite.position.x += age * (air.gust.value + side * 0.49);
+      sprite.position.y += age * (0.57 + strength);
+      sprite.position.z += age * 0.8;
+      sprite.scale.setScalar(0.36 + age * (2.4 + strength));
+      sprite.material.opacity = strength * 0.64 * (1 - age / 0.85);
     }
   }
   let dirty = true;
@@ -156,6 +187,7 @@ export function world() {
     scene.add(terrain);
     road = stage;
     surfaceId = id;
+    tracks.clear(id);
     for (const puff of dust) {
       puff.born = -10;
       puff.sprite.material.color.set(id === 1 || id === 3 ? 0xf8fdff : id === 2 ? 0xefcc9b : 0xaf8966);
@@ -164,10 +196,10 @@ export function world() {
       biome = surfaces[id]!,
       snow = id === 1,
       sand = id === 2;
-    scene.background = texture(biome.sky, true);
+    scene.background = texture(snow ? 'alps_field' : biome.sky, true);
     scene.environment = texture(biome.sky + '_env', true);
     scene.environmentIntensity = 0.58;
-    scene.fog = new T.FogExp2(snow ? 0xd4e1ef : sand ? 0xe7d2b1 : 0xc2d1da, 0.0036);
+    air.setup(stage.seed, id);
     const phase = rng() * 33;
     function point(s: number, d: number) {
       const p = stage.sample(s),
@@ -175,11 +207,10 @@ export function world() {
         edge = Math.max(0, r - width);
       const height =
         Math.min(1, edge / 4) * (0.24 * Math.sin(s * 0.37 + d) + 0.22 * Math.cos(d * 2 + s * 0.29)) +
-        Math.max(0, edge - 2) *
+        Math.min(50, Math.max(0, edge - 2)) *
           (0.19 +
             0.15 * Math.sin(0.046 * s + phase + Math.sign(d) * 2) +
-            0.087 * Math.sin(d * 0.27 + s * 0.071) +
-            0.08 * Math.sin(s * 0.17));
+            (0.074 * Math.sin(d * 0.27 + s * 0.071) + 0.065 * Math.sin(s * 0.17)) / (1 + edge * 0.045));
       // Shared irregular shoulder vertices keep the road and verge stitched.
       if (r === width && id !== 3) d += 0.21 * Math.sin(s * 9.41 + d) + 0.16 * Math.sin(s * 0.76 - d);
       const offset = Math.min(1, 8 / (r || 1));
@@ -190,7 +221,7 @@ export function world() {
       );
     }
     const rEdge = (d: number) => (Math.abs(d) === width ? 0.64 : 1);
-    function strip(ds: number[], map: T.Texture | null, tint: number, scale: number, rise = 0) {
+    function strip(ds: number[], map: T.Texture | null, tint: number, scale: number, rise = 0, roughness = 0.92) {
       const pos: number[] = [],
         uv: number[] = [],
         idx: number[] = [],
@@ -219,7 +250,17 @@ export function world() {
       strips.push({ geometry: geo, row: 6 * (cols - 1) });
       const mesh = new T.Mesh(
         geo,
-        new T.MeshStandardMaterial({ map, color: tint, vertexColors: true, side: T.DoubleSide }),
+        air.terrain(
+          new T.MeshStandardMaterial({
+            map,
+            bumpMap: map,
+            bumpScale: id === 3 ? 0.013 : 0.04,
+            color: tint,
+            vertexColors: true,
+            side: T.DoubleSide,
+            roughness,
+          }),
+        ),
       );
       mesh.receiveShadow = true;
       terrain.add(mesh);
@@ -229,6 +270,8 @@ export function world() {
       texture(biome.road),
       snow ? 0xc1cfdf : sand ? 0xeeb876 : 0xffffff,
       5,
+      0,
+      id === 3 ? 0.68 : 0.92,
     );
     const ground = texture(biome.land);
     for (const side of [-1, 1]) {
@@ -250,7 +293,8 @@ export function world() {
       }
       const group = new T.InstancedMesh(geometry, material, poses.length);
       poses.forEach((m, i) => group.setMatrixAt(i, m));
-      group.castShadow = poses.length < 220;
+      group.castShadow =
+        geometry instanceof T.PlaneGeometry ? material instanceof T.MeshBasicMaterial : poses.length < 220;
       group.receiveShadow = true;
       terrain.add(group);
     }
@@ -275,10 +319,10 @@ export function world() {
         }
         const p = point(s, side * (9 + rng() ** 2 * 53));
         if (!sand && rng() > 0.22 + 0.26 * Math.sin(s * 0.034)) {
-          const h = 4 + rng() * 16;
-          p.y += h * 0.44;
+          const h = 4 + rng() * 15;
+          p.y += h * 0.4;
           const rot = rng() * Math.PI;
-          trees.push(pose(p, h * 0.42, h, 1, rot), pose(p, h * 0.42, h, 1, rot + Math.PI / 2));
+          trees.push(pose(p, h * 0.52, h, 1, rot), pose(p, h * 0.52, h, 1, rot + Math.PI / 2));
         } else {
           const h = 0.28 + 2.6 * rng() ** 3;
           rocks.push(pose(p, h * 1.3, h, h, rng() * 6));
@@ -294,25 +338,69 @@ export function world() {
     }
     batch(
       new T.IcosahedronGeometry(1),
-      new T.MeshStandardMaterial({ color: snow ? 0xb7c1ce : sand ? 0xb99163 : 0x736956 }),
+      new T.MeshStandardMaterial({ color: snow ? 0xb7c1ce : sand ? 0xb99163 : 0x968673 }),
       gravel,
+    );
+    const verge: T.Matrix4[] = [],
+      blades = random(stage.seed + 'meadow');
+    for (let s = -12; s < road.length + 35; s += 0.9) {
+      for (const side of [-1, 1]) {
+        if (blades() < (sand ? 0.94 : snow ? 0.96 : 0.26)) continue;
+        const d = width + 0.28 + blades() ** 2 * 4.8;
+        const root = point(s, side * d),
+          h = 0.18 + blades() * 0.43;
+        root.y += h * 0.32;
+        const rotation = blades() * Math.PI;
+        for (const angle of [rotation, rotation + Math.PI / 2]) verge.push(pose(root, 1.7 * h, h, 1, angle));
+      }
+    }
+    batch(
+      new T.PlaneGeometry(1, 1, 1, 4),
+      air.foliage(
+        new T.MeshLambertMaterial({
+          map: grassMap,
+          color: snow ? 0xe2e1cd : sand ? 0xffbe6e : 0xf7db92,
+          alphaTest: 0.47,
+          side: T.DoubleSide,
+        }),
+        true,
+      ),
+      verge,
     );
     if (trees.length)
       batch(
-        new T.PlaneGeometry(),
-        new T.MeshBasicMaterial({ map: fir[snow ? 1 : 0], side: T.DoubleSide, alphaTest: 0.47 }),
+        new T.PlaneGeometry(1, 1, 1, 6),
+        air.foliage(new T.MeshBasicMaterial({ map: fir[snow ? 1 : 0], side: T.DoubleSide, alphaTest: 0.47 })),
         trees,
       );
     batch(
       new T.DodecahedronGeometry(1, 0),
       new T.MeshStandardMaterial({
         map: texture('rocky_terrain_02'),
-        color: snow ? 0xdfebff : sand ? 0xcf9d77 : 0x9a958c,
+        bumpMap: texture('rocky_terrain_02'),
+        bumpScale: 0.21,
+        flatShading: true,
+        color: snow ? 0xffffff : sand ? 0xffc59a : 0xcac1b2,
       }),
       rocks,
     );
     batch(new T.BoxGeometry(), new T.MeshStandardMaterial({ color: 0xf3f2e7 }), posts);
     batch(new T.BoxGeometry(), new T.MeshBasicMaterial({ color: 0xee4511 }), reflectors);
+    // A row of course pennants at the start and at marshal points.
+    const pennants: T.Matrix4[] = [],
+      poles: T.Matrix4[] = [];
+    for (let s = 19; s < road.length; s += 270) {
+      for (const side of [-1, 1]) {
+        const base = point(s, side * 5.7);
+        base.y += 1.94;
+        poles.push(pose(base, 0.055, 4, 0.055));
+        base.x += 0.87;
+        base.y += 1.44;
+        pennants.push(pose(base, 1.74, 0.81, 1));
+      }
+    }
+    batch(new T.BoxGeometry(), new T.MeshStandardMaterial({ color: 0x43484d }), poles);
+    batch(new T.PlaneGeometry(1, 1, 16, 3), air.flag(), pennants);
     const finish = point(road.length, 0),
       angle = -road.sample(road.length).a;
     batch(
@@ -383,7 +471,7 @@ export function world() {
   // driven by simulation time so pausing freezes the car mid-rebound.
   function poseVehicle(model: ReturnType<typeof coupe>, c: Car, braking: boolean) {
     const { car, body, lamp, wheels } = model;
-    const p = road.sample(c.s),
+    const p = road.sample(c.s + c.runout),
       a = p.a + c.heading;
     const age = 0.75 - c.scrape;
     const pulse = c.impact * (c.scrape / 0.75) ** 2;
@@ -395,7 +483,9 @@ export function world() {
     body.rotation.set(c.accel * 0.0023, 0, T.MathUtils.clamp(c.yaw * c.speed * 0.0023, -0.068, 0.068));
     body.position.y = Math.min(1, c.speed / 20) * (surfaceId === 3 ? 0.002 : 0.009) * Math.sin(c.s * 1.25);
     lamp.emissiveIntensity = braking ? 3 : 0.27;
-    wheels.forEach((w, i) => w.rotation.set(-c.s / 0.34, i % 2 ? 0 : -c.steer + c.slide * 0.65, 0, 'YXZ'));
+    wheels.forEach((w, i) =>
+      w.rotation.set(-(c.s + c.runout) / 0.34, i % 2 ? 0 : -c.steer + c.slide * 0.65, 0, 'YXZ'),
+    );
 
     car.rotation.y += c.kick * recoil * 0.53;
     car.rotation.z = c.kick * recoil * 0.32;
@@ -420,24 +510,29 @@ export function world() {
     player.car.visible = focus === player;
     const car = focus.car;
     for (const { geometry, row } of strips)
-      geometry.setDrawRange(Math.max(0, Math.floor(c.s / 2) - 10) * row, 144 * row);
+      geometry.setDrawRange(Math.max(0, Math.floor(c.s / 2) - 118) * row, 266 * row);
     dirty = false;
+    tracks.begin(showroom, c, surfaceId);
     sparks.count = 0;
     const { p, a, recoil } = poseVehicle(focus, c, !showroom && braking);
+    if (!showroom) tracks.update(c, car, surfaceId);
     fleet.forEach((model, i) => {
       if (model === focus) {
         model.car.visible = true;
         return;
       }
       const other = rivals[i];
-      model.car.visible =
-        !!other && !showroom && other.s < road.length && other.s - c.s > -2.25 && other.s - c.s < 220;
-      if (model.car.visible && other) poseVehicle(model, other, other.accel < -2);
+      model.car.visible = !!other && !showroom;
+      if (model.car.visible && other) {
+        poseVehicle(model, other, other.accel < -2);
+        if (other.s < road.length) tracks.update(other, model.car, surfaceId);
+      }
     });
     sparks.instanceMatrix.needsUpdate = sparks.count > 0;
     camera.fov = inspection ? 62 : showroom ? 57 : 59 + Math.min(8, c.speed * 0.18) + Math.min(1, c.boost * 3) * 4;
 
-    spray(c);
+    air.update(c.time, car.position);
+    spray(c, showroom ? [] : rivals);
     const angle = inspection
       ? a + Math.PI + (inspection.angle * Math.PI) / 2 + 0.39
       : showroom
@@ -476,9 +571,9 @@ export function world() {
       innerWidth,
       innerHeight,
     );
-    sun.position.copy(car.position).add(new T.Vector3(-24, 38, -21));
-    sun.target.position.copy(car.position);
+
     renderer.render(scene, camera);
+    if (!showroom && rivals.length) mirror(car, p.a + c.travel * 0.8, p.slope);
   }
   return { build, draw, prepareGrid, dirty: () => dirty };
 }

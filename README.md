@@ -8,7 +8,9 @@ Använd Node 22.12+ eller 24 och pnpm 10.28. Kör `pnpm install --frozen-lockfil
 
 - Varje laddning utan bankod ger ett nytt slumpfrö. **Slumpa** och **Ny sträcka** byter mellan race och tidtagning på valt underlag. Du kan också växla läge manuellt.
 - **Race · 4 bilar** har tre datorförare. Kör om dem för att få placeringsbonus på 650, 350 eller 150 kr för de tre första platserna. **Tidtagning** körs utan motståndare. Båda lägena har medaljer och separata rekord.
-- Kollisioner knuffar bilarna ur kurs, bucklar plåten och repar lacken på båda bilarna. Skadorna är kosmetiska och sitter kvar efter bärgning. Pausa eller gå i mål för att välja bil och trycka på **Vrid** för att inspektera varje sida. En ny start återställer karosserna.
+- Kollisioner knuffar bilarna ur kurs, bucklar plåten och repar lacken på båda bilarna. Frontskador minskar accelerationen, bakskador försämrar bromsarna och sidoskador påverkar styrningen. Effekten är högst 8 procent per system. Pausa eller gå i mål för att välja bil och trycka på **Vrid** för att inspektera varje sida. Dina skador sparas även vid omstart, bärgning och omladdning.
+- I **Verkstad** kan du vrida bilen och välja **Laga**. Priset beror på hur mycket de fyra sidorna skadats och är högst 400 kr. Du kan köra vidare med skador tills du vill laga bilen.
+- I fyrbilslopp visar backspegeln vägen och bilarna bakom dig. Förarna fortsätter förbi mållinjen efter att tiden registrerats.
 - Välj ett annat underlag för att jämföra samma väg i olika förhållanden.
 - **Ladda** läser bankoden och lägger den i länken. Exempelvis ger `#2-TEST` en två kilometer lång snösträcka. Skriv `#R2-TEST` i länken för ett race på samma väg. Första siffran anger grus (1), snö (2), sand (3) eller asfalt (4). Resten styr svängar, höjdprofil och omgivning.
 - Noterna visar nästa sväng och avståndet till den. Ett är snävast och sex är snabbast. Bromsa före snäva svängar för att kunna svänga mer.
@@ -32,8 +34,8 @@ Pekknappar visas på pekskärmar. Använd mus eller pekskärm i menyerna.
 
 `src/main.ts` startar specialsträckorna. Den tidigare roguelite-versionens källkod och tester ligger kvar för referens utanför spelpaketet. [Äldre dokumentation](docs/legacy-rally.md).
 
-- `src/stage/model.ts` samplar vägen varje meter. Arkadstyrningen körs i 120 steg per sekund. Karossens riktning och rörelseriktningen kan skilja sig under en sladd. Bilen rätar upp sig när du släpper handbromsen. Vid en avåkning tappar du fart och styr tillbaka utan automatisk bärgning. Däck, underlag och uppgraderingar påverkar styrning, acceleration och bromssträcka. Dekor har inga individuella kollisionskroppar. Modellen saknar backväxel. `src/stage/race.ts` hanterar datorförare och kollisioner. `src/stage/damage.ts` ändrar karossens form och lack vid smällar.
-- `src/stage/world.ts` bygger vägbana, terräng, reflexstolpar, vegetation, stenar och mål. `src/stage/car.ts` bygger bilen. Three.js sköter rendering, material, miljöreflektioner och skuggor. Programvarurendering använder lägre upplösning utan skuggkarta.
+- `src/stage/model.ts` samplar vägen varje meter. Arkadstyrningen körs i 120 steg per sekund. Karossens riktning och rörelseriktningen kan skilja sig under en sladd. Styrutslag och motstyrningshjälp bygger på den tidigare versionen i `src/rally/car.ts`. Sladden avtar gradvis efter att du släppt handbromsen. Motstyr för att få grepp tidigare. Vid en avåkning tappar du fart och styr tillbaka utan automatisk bärgning. Däck, underlag och uppgraderingar påverkar styrning, acceleration och bromssträcka. Dekor har inga individuella kollisionskroppar. Modellen saknar backväxel. `src/stage/race.ts` hanterar datorförare och kollisioner. `src/stage/damage.ts` ändrar karossens form och lack vid smällar.
+- `src/stage/world.ts` bygger vägbana, terräng, reflexstolpar, vegetation, stenar och mål. `src/stage/car.ts` bygger bilen. Three.js sköter rendering, material, miljöreflektioner och skuggor. `src/stage/atmosphere.ts` styr solljus, dis och vind i partiklar, träd och flaggor. `src/stage/tracks.ts` lämnar hjulspår och `src/stage/mirror.ts` ritar backspegeln. Programvarurendering använder lägre upplösning utan skuggkarta.
 - Kör `pnpm typecheck`, `pnpm test` och `pnpm build`. För enbart specialsträckornas tester används `pnpm exec vitest run src/stage`. Testföraren kör samma bankod på fyra underlag.
 
 ## Förebilder och bildkällor
